@@ -1,0 +1,26 @@
+# 本地预览、构建和测试产物
+dist/
+dist-web/
+relay.port
+verify-latest.txt
+*.log
+__pycache__/
+
+# 本机部署记录、登录状态及密钥
+部署.md
+.wrangler/
+.vercel/
+tools/_cf*
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+
+# 依赖
+node_modules/
+
+# 系统杂物
+Thumbs.db
+.DS_Store

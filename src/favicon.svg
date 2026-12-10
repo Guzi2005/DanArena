@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- DanArena favicon：墨色台口 + 金色光锥 + 羊皮纸偶 + 红氍毹
+       配色取自 UI 变量：--ink / --gold / --parch / --wood / 跳桌红 -->
+  <rect width="64" height="64" rx="13" fill="#0b0810"/>
+  <path d="M32 4 L15 44 Q32 36 49 44 Z" fill="#e0aa34" opacity=".16"/>
+  <path d="M32 4 L15 44 Q32 36 49 44 Z" fill="none" stroke="#e0aa34" stroke-opacity=".35" stroke-width="1.5"/>
+  <path d="M8 49 Q32 41 56 49 L56 53 Q32 45 8 53 Z" fill="#4a2e18"/>
+  <path d="M8 53 Q32 45 56 53 L56 56 Q32 48 8 56 Z" fill="#a82b24" opacity=".85"/>
+  <circle cx="32" cy="23" r="5.5" fill="#f1e6c6"/>
+  <path d="M25.5 46 L25.5 32 Q32 27.5 38.5 32 L38.5 46 Q32 43.5 25.5 46 Z" fill="#e3d5b4"/>
+</svg>

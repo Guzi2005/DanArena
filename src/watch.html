@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#0b0810">
+<title>纸上剧场 · 观看席</title>
+<link rel="icon" href="./favicon.svg">
+<style>
+/* ═══════════════════════════════════════════════════════════
+   观看席的样式：沿用主剧场同一套木 / 羊皮纸 / 金的配色，
+   这样讲师在台上看到的和观众手里看到的是同一个地方。
+   排布是移动端优先 —— 一场讲座里绝大多数人是举着手机看的。
+═══════════════════════════════════════════════════════════ */
+:root{
+  --ink:#0b0810; --ink2:#16101f;
+  --wood:#4a2e18; --wood2:#2e1c0f; --wood-hi:#7a4f2c; --wood-lo:#150b04;
+  --parch:#e3d5b4; --parch2:#cfbe95; --parch-hi:#f1e6c6; --parch-lo:#a89165;
+  --panel:#241a12; --panel2:#33241a;
+  --line:#150c06; --line2:#3a2a1c;
+  --gold:#e0aa34; --gold-hi:#f6d47a; --gold-2:#9c7014;
+  --ok:#4a8f4e; --warn:#bd7a1c; --bad:#a82b24;
+  --fs:'Noto Serif SC','Songti SC','STSong','SimSun',serif;
+}
+*{ box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
+html,body{ background:var(--ink); color:var(--parch); font-family:var(--fs);
+  font-size:14px; line-height:1.65; -webkit-text-size-adjust:100%; }
+body{ min-height:100dvh; display:flex; flex-direction:column; }
+
+/* ── 顶栏 ── */
+.top{ position:sticky; top:0; z-index:30; padding:10px 14px;
+  background:linear-gradient(180deg,#1b1109,#120b06);
+  border-bottom:1px solid var(--line2); box-shadow:0 2px 14px #0008; }
+.top-row{ display:flex; align-items:center; gap:10px; }
+.brand{ font-size:15px; letter-spacing:.22em; color:var(--gold-hi); font-weight:700; }
+.brand small{ display:block; font-size:9.5px; letter-spacing:.14em; color:var(--parch-lo); font-weight:400; }
+.spacer{ flex:1; }
+.chip{ font-size:11px; padding:3px 9px; border-radius:99px; border:1px solid var(--line2);
+  background:#00000055; color:var(--parch2); white-space:nowrap; }
+.chip.live{ border-color:#4a8f4e88; color:#8fd694; }
+.chip.down{ border-color:#a82b2488; color:#e08a84; }
+.chip b{ color:var(--gold); font-weight:600; }
+
+.askbar{ margin-top:8px; padding:8px 10px; border-radius:8px; font-size:13px;
+  background:linear-gradient(180deg,#2b1e14,#201509); border:1px solid var(--line2);
+  border-left:3px solid var(--gold-2); display:none; }
+.askbar.on{ display:block; }
+.askbar .who{ color:var(--parch-lo); font-size:10.5px; letter-spacing:.16em; }
+.askbar .txt{ color:var(--parch-hi); }
+.askbar .card{ margin-left:6px; font-size:11px; color:var(--gold); }
+
+/* ── 舞台 ── */
+.stage-wrap{ position:relative; flex:0 0 auto; background:
+  radial-gradient(ellipse at 50% 22%, #241a2e 0%, #140d16 55%, #0b0810 100%); }
+.stage{ position:relative; height:min(38dvh,300px); min-height:190px; overflow:hidden; }
+.dolls{ position:absolute; inset:auto 0 0 0; height:100%;
+  display:flex; align-items:flex-end; justify-content:center; gap:clamp(4px,2.2vw,26px);
+  padding:0 10px 8px; }
+.doll{ position:relative; flex:0 0 auto; text-align:center; transition:transform .5s cubic-bezier(.2,.8,.3,1);
+  animation:rise .55s cubic-bezier(.2,.9,.3,1) both; }
+@keyframes rise{ from{ transform:translateY(26px) scale(.92); opacity:0 } to{ transform:none; opacity:1 } }
+.doll img{ height:clamp(96px,26vw,168px); width:auto; display:block; filter:drop-shadow(0 6px 10px #000a); }
+.doll .nm{ font-size:10.5px; color:var(--parch2); letter-spacing:.1em; margin-top:2px; }
+.doll.row1{ opacity:.9; }
+.doll.row1 img{ height:clamp(80px,21vw,140px); }
+.doll.speaking img{ animation:bob .42s infinite alternate ease-in-out; }
+@keyframes bob{ from{ transform:translateY(0) } to{ transform:translateY(-4px) } }
+@media (orientation:portrait){
+  .doll, .doll.speaking img{ animation:none; transition:none; }
+}
+.doll .badge{ position:absolute; left:50%; top:-4px; transform:translateX(-50%);
+  font-size:10px; padding:1px 7px; border-radius:99px; white-space:nowrap;
+  border:1px solid currentColor; background:#0b0810cc; }
+.k-jump,.k-crack{ color:#e08a84 } .k-deflect{ color:#8fd694 }
+.k-safe,.k-inrole{ color:var(--gold) } .k-flat{ color:#bfa07a }
+
+/* 幕布：两片红色斜切；
+   关闭时各自推到中线，开启时退到两侧。用 transform 而非 width，
+   手机上不至于掉帧。 */
+.curtain{ position:absolute; inset:0; pointer-events:none; z-index:12; }
+.curt-l,.curt-r{ position:absolute; top:0; bottom:0; width:52%;
+  background:linear-gradient(180deg,#6d1618,#3d0a0c 60%,#26070a);
+  transition:transform 1.1s cubic-bezier(.22,.9,.24,1); }
+.curt-l{ left:0; box-shadow:inset -22px 0 40px #0008; }
+.curt-r{ right:0; box-shadow:inset 22px 0 40px #0008; }
+.open .curt-l{ transform:translateX(-100%); }
+.open .curt-r{ transform:translateX(100%); }
+.curt-l::after,.curt-r::after{ content:''; position:absolute; top:0; height:5px; width:100%;
+  background:var(--gold-2); opacity:.65; }
+
+.paused{ position:absolute; inset:0; display:none; place-items:center; z-index:14;
+  background:#0b0810cc; text-align:center; padding:20px; }
+.paused.on{ display:grid; }
+.paused div{ font-size:13px; color:var(--parch2); }
+.paused b{ display:block; color:var(--gold-hi); font-size:15px; margin-bottom:6px; letter-spacing:.2em; }
+.empty-stage{ position:absolute; inset:0; display:grid; place-items:center;
+  color:var(--parch-lo); font-size:12.5px; letter-spacing:.16em; }
+
+/* ── 本轮回答 ── */
+.feed{ flex:1 1 auto; padding:12px 12px 4px; display:flex; flex-direction:column; gap:10px; }
+.card{ border:1px solid var(--line2); border-radius:10px; overflow:hidden;
+  background:linear-gradient(180deg,#241a12,#1b120c); box-shadow:0 2px 10px #0006;
+  animation:pop .4s cubic-bezier(.2,.85,.3,1) both; }
+@keyframes pop{ from{ transform:translateY(10px); opacity:0 } to{ transform:none; opacity:1 } }
+.card .hd{ display:flex; align-items:center; gap:8px; padding:8px 10px;
+  border-bottom:1px solid var(--line); background:#00000030; }
+.card .who{ font-size:13px; color:var(--parch-hi); letter-spacing:.08em; }
+/* 半身剪影：与讲师端手牌同源（assets/busts）。卡头是深色底，
+   剪影本身是暖墨色，直接放上去偏灰，加一层淡金色投影把它从底里提出来。
+   高度给死 30px 而不是让它撑开卡片头 —— 各角色剪影宽瘦不一，
+   让宽度自由、高度统一，一排卡片的头部才齐平。 */
+.card .silh{ height:30px; width:auto; flex:none; display:block;
+  filter:drop-shadow(0 1px 2px #000a) drop-shadow(0 0 6px #e8b23a26);
+  object-fit:contain; object-position:center bottom; }
+.card .grade{ font-size:10.5px; padding:1px 8px; border-radius:99px; border:1px solid currentColor; }
+.card .no{ margin-left:auto; font-size:10.5px; color:var(--parch-lo); }
+/* bd 内的文字单独包一层 .t：标划记的是「第几个字到第几个字」，
+   必须落在一个干净的纯文本节点上，混进 <i class="caret"> 之后
+   偏移量就会错位，画出来的线会歪到别的字上去。 */
+.card .bd{ position:relative; padding:10px 12px; font-size:14.5px; color:var(--parch-hi); line-height:1.85; }
+.card .bd .btxt{ position:relative; }
+.card .bd .caret{ display:inline-block; width:7px; margin-left:2px; color:var(--gold); animation:blink .7s steps(1) infinite; }
+@keyframes blink{ 50%{ opacity:0 } }
+.card.waiting .bd{ color:var(--parch-lo); font-style:italic; }
+
+/* ── 马克笔标划：叠在文字**上面**，像真的荧光笔划过去 ──
+   放在上面而不是垫在下面，是为了让"好几个人划了同一处"直接看得出来：
+   screen 混合下两块半透明色叠在一起会更亮，一处被划得越多就越亮。 */
+.mklayer{ position:absolute; inset:0; pointer-events:none; overflow:hidden; }
+.mkrect{ position:absolute; border-radius:3px; mix-blend-mode:screen; opacity:.5;
+  transition:opacity .2s; }
+.mkrect.mine{ box-shadow:inset 0 0 0 1px #ffffff4d; }
+.mkrect.fresh{ animation:mkin .34s cubic-bezier(.2,.9,.3,1); }
+@keyframes mkin{ from{ transform:scaleX(.15); opacity:0 } to{ transform:none; opacity:.5 } }
+.mknote{ font-size:10.5px; color:var(--parch-lo); }
+.mknote b{ color:#c98b3a; font-weight:600; }
+
+/* ── 赞 / 妙：线性图标 ──
+   用描边而不是色块和 emoji —— emoji 在各家手机上长得不一样，
+   讲师在台上说"点那个大拇指"，观众屏幕上可能是另一只颜色的手。 */
+.vb svg{ display:block; }
+/* 描边字：填充透明必须用 -webkit-text-fill-color，
+   不能写 color:transparent —— currentColor 会跟着变透明，
+   描边也就看不见了（截图实测踩到过）。 */
+.vb .gl{ font-style:normal; font-size:19px; font-weight:800; line-height:1;
+  -webkit-text-fill-color:transparent; -webkit-text-stroke:1.7px currentColor;
+  font-family:var(--fs); }
+.vb.pop{ animation:vbpop .46s cubic-bezier(.3,1.55,.5,1); }
+.vb.pop svg, .vb.pop .gl{ animation:vbpop .46s cubic-bezier(.3,1.55,.5,1); }
+@keyframes vbpop{
+  0%{ transform:scale(1) } 26%{ transform:scale(.82) rotate(-5deg) }
+  54%{ transform:scale(1.22) rotate(4deg) } 76%{ transform:scale(.94) } 100%{ transform:scale(1) } }
+/* 彩带画布：铺满屏、不吃点击，只管画 */
+#fx{ position:fixed; inset:0; z-index:70; pointer-events:none; }
+
+/* ── 马克笔笔盒 ── */
+.penbar{ display:flex; align-items:center; gap:6px; margin-top:8px; padding-top:8px;
+  border-top:1px solid var(--line); overflow-x:auto; -webkit-overflow-scrolling:touch;
+  scrollbar-width:none; }
+.penbar::-webkit-scrollbar{ display:none }
+.pen{ flex:0 0 auto; display:inline-flex; align-items:center; gap:5px; padding:3px 9px 3px 4px;
+  border-radius:99px; border:1px solid var(--line2); background:#00000045; color:var(--parch2);
+  font-size:11px; cursor:pointer; user-select:none; }
+.pen .cap{ width:13px; height:13px; border-radius:3px; box-shadow:inset 0 -4px 0 #00000055; }
+.pen .nm{ white-space:nowrap; }
+.pen.on{ border-color:var(--pc); background:#00000070; }
+.pen.on .nm{ color:var(--parch-hi); font-weight:600; }
+.pbtn{ flex:0 0 auto; font-size:11px; padding:3px 9px; border-radius:99px; cursor:pointer;
+  border:1px solid var(--line2); background:#00000045; color:var(--parch-lo);
+  font-family:var(--fs); }
+.pbtn:active{ transform:scale(.95) }
+.pbar-tip{ flex:0 0 auto; font-size:10.5px; color:var(--parch-lo); white-space:nowrap;
+  padding:0 4px; letter-spacing:.04em; }
+
+/* 赞 / 妙 */
+.votes{ display:flex; align-items:center; gap:8px; padding:8px 10px; border-top:1px solid var(--line);
+  background:#00000022; }
+.vb{ display:inline-flex; align-items:center; gap:5px; padding:5px 12px; min-height:34px;
+  border-radius:99px; border:1px solid var(--line2); background:#1a1109; color:var(--parch2);
+  font-family:var(--fs); font-size:13px; cursor:pointer; user-select:none; }
+.vb:active{ transform:scale(.95); }
+.vb.on-up{ border-color:var(--gold); color:var(--gold-hi); background:#2a1c08; }
+.vb.on-br{ border-color:#c98b3a; color:#f3c98a; background:#2b1a0b; }
+.vb .n{ font-variant-numeric:tabular-nums; font-weight:700; }
+.vb.dim{ opacity:.45; }
+.vnote{ margin-left:auto; font-size:10.5px; color:var(--parch-lo); }
+
+.sec{ font-size:10.5px; letter-spacing:.22em; color:var(--parch-lo); padding:6px 2px 2px; }
+
+/* ── 投稿 ── */
+.submit{ position:sticky; bottom:0; z-index:30; padding:10px 12px calc(10px + env(safe-area-inset-bottom));
+  background:linear-gradient(180deg,#120b06,#1b1109); border-top:1px solid var(--line2); }
+.srow{ display:flex; gap:8px; align-items:center; }
+textarea{ flex:1; min-height:42px; max-height:120px; resize:none; padding:9px 10px; border-radius:8px;
+  border:1px solid var(--line2); background:#0f0a06; color:var(--parch); font-family:var(--fs); font-size:14px; }
+textarea:focus{ outline:none; border-color:var(--gold-2); }
+.btn{ padding:0 14px; min-height:42px; border-radius:8px; border:1px solid var(--gold-2); cursor:pointer;
+  background:linear-gradient(180deg,#4a3212,#2e1f0a); color:var(--gold-hi); font-family:var(--fs); font-size:13.5px;
+  letter-spacing:.1em; white-space:nowrap; }
+.btn:active{ transform:translateY(1px); }
+.btn:disabled{ opacity:.4; cursor:not-allowed; }
+.kinds{ display:flex; gap:14px; margin-top:7px; font-size:12px; color:var(--parch2); }
+.kinds label{ display:inline-flex; align-items:center; gap:5px; cursor:pointer; }
+.hint{ font-size:11px; color:var(--parch-lo); margin-top:6px; min-height:16px; }
+.hint.ok{ color:#8fd694 } .hint.err{ color:#e08a84 }
+
+.toast{ position:fixed; left:50%; bottom:96px; transform:translateX(-50%); z-index:60;
+  padding:8px 16px; border-radius:99px; background:#0b0810ee; border:1px solid var(--line2);
+  color:var(--parch-hi); font-size:13px; opacity:0; transition:opacity .25s, transform .25s; pointer-events:none; }
+.toast.on{ opacity:1; transform:translateX(-50%) translateY(-8px); }
+/* 长提问和多位演员都能在窄屏中逐项阅读。 */
+.askbar{ max-height:18dvh; overflow:auto; overflow-wrap:anywhere; }
+.card .bd,.card .who{ overflow-wrap:anywhere; }
+.dolls{ justify-content:safe center; overflow-x:auto; }
+.doll img,.doll.row1 img{ max-height:calc(min(38dvh,300px) - 40px); }
+.srow textarea{ min-width:0; font-size:16px; }
+.feed{ width:min(100%,900px); align-self:center; }
+#fx{ width:100%; height:100%; }
+@media (min-width:900px){
+  .submit,.top{ padding-inline:max(16px,calc((100vw - 876px)/2)); }
+}
+@media (max-width:480px){
+  .dolls:has(.doll:nth-child(4)){ display:grid; grid-template-columns:repeat(var(--cast-columns),minmax(0,1fr));
+    grid-template-rows:repeat(2,minmax(0,1fr)); align-items:end; gap:3px; padding:5px 6px; }
+  .dolls:has(.doll:nth-child(4)) .doll{ display:flex; flex-direction:column; align-items:center; min-height:0; height:100%; justify-content:end; }
+  .dolls:has(.doll:nth-child(4)) img{ width:100%; height:calc(100% - 20px); object-fit:contain; object-position:bottom; }
+  .top{ padding:6px 8px; }
+  .top-row{ gap:4px; }
+  .brand{ letter-spacing:.08em; }
+  .chip{ padding:3px 6px; }
+  .submit{ padding-inline:8px; }
+  .vb{ min-height:42px; }
+}
+@media (max-height:540px){
+  .top,.submit{ position:static; }
+  .stage{ min-height:130px; }
+}
+</style>
+<link rel="stylesheet" href="./group-chat.css">
+<style>
+  #openChat{ flex:none; min-height:34px; padding:3px 8px; border:1px solid var(--gold-2);
+    border-radius:6px; color:var(--gold-hi); background:var(--panel2); font:13px var(--fs); cursor:pointer; }
+  @media(max-width:400px){ .top-row{ gap:3px; flex-wrap:wrap; } }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="top-row">
+    <div class="brand">纸上剧场<small>观看席</small></div>
+    <div class="spacer"></div>
+    <button type="button" id="openChat" aria-haspopup="dialog">群聊</button>
+    <div class="chip" id="cRound">第 0 轮</div>
+    <div class="chip live" id="cNet">连接中…</div>
+    <div class="chip" id="cSize">0 人在线</div>
+  </div>
+  <div class="askbar" id="askBar">
+    <span class="who">提问</span>
+    <div><span class="txt" id="askTxt">—</span><span class="card" id="askCard"></span></div>
+  </div>
+  <!-- 笔盒放在顶栏里：它必须一直露在外面。
+       手机上的顺序是「先选笔，再去划」，划完才弹出来就已经晚了 ——
+       那时手指还按在文字上，系统选词菜单已经盖住了半屏。 -->
+  <div class="penbar" id="penBar"></div>
+</header>
+
+<section class="stage-wrap">
+  <div class="stage" id="stage">
+    <div class="dolls" id="dolls"></div>
+    <div class="empty-stage" id="emptyStage">等待开演 —— 讲师那边还没有角色上台</div>
+    <div class="paused" id="paused"><div><b>演出暂停</b>讲师端已断开，画面保留在这里<br>讲师回来后会自动接着播</div></div>
+    <div class="curtain" id="curtain"><i class="curt-l"></i><i class="curt-r"></i></div>
+  </div>
+</section>
+
+<section class="feed" id="feed"></section>
+
+<footer class="submit">
+  <div class="srow">
+    <textarea id="sub" rows="1" placeholder="写一句提问，或给台上某位写个人设 prompt…"></textarea>
+    <button class="btn" id="subBtn">投 稿</button>
+  </div>
+  <div class="kinds">
+    <label><input type="radio" name="k" value="ask" checked>提问</label>
+    <label><input type="radio" name="k" value="prompt">人设 prompt</label>
+    <span class="vnote" id="cnt">还可投 3 条</span>
+  </div>
+  <div class="hint" id="hint"></div>
+</footer>
+
+<div class="toast" id="toast"></div>
+<canvas id="fx"></canvas>
+
+<script>
+/* 同源地址下自动连本机中继；页面通过 file:// 打开时给个明确提示，
+   避免出现「页面打不开但不知道为什么」。 */
+if (location.protocol === 'file:') {
+  document.getElementById('emptyStage').textContent =
+    '请通过讲师给的地址打开（http://…），直接双击 HTML 文件时连不上直播间';
+}
+</script>
+<script type="module" src="./watch.js"></script>
+</body>
+</html>

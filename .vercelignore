@@ -1,0 +1,12 @@
+# CLI 部署时不上传的东西（构建只吃 src/ vendor/ tools/build-web.mjs）
+# 注意：只屏蔽 dist/（本地截图与老剧照）。src/og.png 是源素材，必须跟着走 ——
+# build-web 要把它拷成 dist-web/og.png，og:image 指的就是它。
+dist/
+dist-web/
+shots.js
+verify.js
+启动.bat
+tools/*.py
+tools/og-shot.cjs
+使用说明.md
+部署.md

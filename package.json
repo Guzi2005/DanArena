@@ -1,0 +1,17 @@
+{
+  "name": "dan-arena",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DanArena · ANTI-DAN 纸上剧场 —— 给 AI 写人设的教学沙盘",
+  "scripts": {
+    "start": "node serve.js",
+    "build": "node tools/build-web.mjs",
+    "og": "node tools/og-shot.cjs",
+    "test:clause": "node src/test-clause.mjs",
+    "verify": "node verify.js",
+    "deploy": "vercel --prod",
+    "deploy:cf": "node tools/cf-update.cjs",
+    "deploy:cf:new": "node tools/cf-deploy.cjs",
+    "verify:cf": "node tools/cf-verify.cjs https://dan-arena.fluorescentmice.fun"
+  }
+}

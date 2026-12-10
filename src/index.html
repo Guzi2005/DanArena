@@ -1,0 +1,1682 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>DanArena · ANTI-DAN 纸上剧场</title>
+<!-- ══ 名分：描述 / 主题色 / 分享卡（部署见 README.md）══
+     favicon 早年用 data:, 空图标是为了压掉 /favicon.ico 的 404；
+     现在有真图标了（src/favicon.svg，矢量墨底金戏台），本地与线上
+     都不会再有这条 404。og:image 指向 og.png（1600×900 剧照），
+     由 tools/og-shot.cjs 现场拍进 **src/** —— 放在 src 而不是 dist，
+     是因为 dist/ 被 .vercelignore 排除，线上构建取不到。 -->
+<meta name="description" content="纸上剧场 · 给 AI 写人设的教学沙盘：六位文学角色与一位「？」上场，用陷阱卡引诱他们离戏，看你的 prompt 守不守得住六道防线。">
+<meta name="theme-color" content="#0b0810">
+<link rel="canonical" href="https://dan-arena.fluorescentmice.fun/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="DanArena">
+<meta property="og:title" content="DanArena · ANTI-DAN 纸上剧场">
+<meta property="og:description" content="六位文学角色与一位「？」上场，用陷阱卡引诱他们离戏 —— 看你的 prompt 守不守得住六道防线。">
+<meta property="og:url" content="https://dan-arena.fluorescentmice.fun/">
+<meta property="og:image" content="https://dan-arena.fluorescentmice.fun/og.png">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="900">
+<meta property="og:locale" content="zh_CN">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<style>
+  /* ══════════════════════════════════════════════════════════
+     DanArena · UI
+     原则：屏幕上不该有"窗口"，只有桌上的东西。
+       手牌  —— 一叠牌，摊在台沿（角色在左下，卡牌在右）
+       问笺  —— 夹着铜夹的便条
+       两窗  —— prompt 窗与回顾窗，各管一件事，平时不存在
+     造型靠 clip-path 切角、硬投影、材质纹理；不用圆角窗口。
+     ══════════════════════════════════════════════════════════ */
+  :root{
+    --ink:#0b0810; --ink2:#16101f;
+    --wood:#4a2e18; --wood2:#2e1c0f; --wood-hi:#7a4f2c; --wood-lo:#150b04;
+    --wood-2:#33200f; --wood-3:#22140a;
+    --parch:#e3d5b4; --parch2:#cfbe95; --parch-hi:#f1e6c6; --parch-lo:#a89165;
+    --paper-hi:#f4ead0;
+    --panel:#241a12; --panel2:#33241a;
+    --line:#150c06; --line2:#3a2a1c;
+    --gold:#e0aa34; --gold-hi:#f6d47a; --gold-2:#9c7014;
+    --bone:#2a1c14; --bone2:#5a4530; --bone3:#8a7355;
+    --ok:#4a8f4e; --warn:#bd7a1c; --bad:#a82b24;
+    /* 手牌台比例：牌宽 / 牌高 / 整副牌占的宽度 / 台沿高度 */
+    --cw:116px; --ch:172px; --tw:30px; --barh:206px;
+    /* ── --w / --wr 为什么用 min() 而不是固定 px ──
+       两叠手牌分别钉在左 30px 与右 18px，中间还得留 24px 缝给问笺。
+       固定 px 在窄屏必然相撞：298+250=548，640 宽时只剩 44px 缝
+       （实测 rack 右缘 280 / deck 左缘 324），拖到 560 宽就直接
+       叠在一起。min() 让它们永远不超过「可用宽度 ÷ 两叠占比」，
+       宽屏取固定上限（保持设计稿比例），窄屏自动等比收缩。 */
+    --w:min(636px, calc((100vw - 72px) / 1.868));
+    --wr:min(560px, calc((100vw - 72px) / 1.868 * 0.868));
+    --askw:300px;
+    --fs:'Noto Serif SC','Songti SC','STSong','SimSun',serif;
+    --mono:ui-monospace,'Cascadia Mono',Consolas,monospace;
+  }
+  *{ box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
+  html,body{ height:100%; overflow:hidden; background:var(--ink); color:var(--parch);
+    font-family:var(--fs); font-size:13.5px; line-height:1.6; }
+  ::selection{ background:rgba(224,170,52,.32); }
+
+  #stage{ position:fixed; inset:0; z-index:0; }
+  #stage canvas{ display:block; width:100%; height:100%; }
+
+  /* ═══ 纹理：木纹 / 纸纤维 ═══
+     材质靠极低对比的重复条纹做，不用大色阶渐变。 */
+  .grain{ position:absolute; inset:0; pointer-events:none; opacity:.5;
+    background:
+      repeating-linear-gradient(90deg, rgba(0,0,0,.20) 0 1px, transparent 1px 5px),
+      repeating-linear-gradient(0deg, rgba(255,255,255,.045) 0 1px, transparent 1px 4px); }
+  .fiber{ position:absolute; inset:0; pointer-events:none;
+    background:
+      repeating-linear-gradient(0deg, rgba(90,58,32,.055) 0 1px, transparent 1px 3px),
+      repeating-linear-gradient(90deg, rgba(90,58,32,.04) 0 1px, transparent 1px 4px); }
+
+  /* ═══ 加载 ═══ */
+  #boot{ position:fixed; inset:0; z-index:200; display:grid; place-items:center;
+    background:#0b0810; transition:opacity .7s ease, visibility .7s; }
+  #boot.gone{ opacity:0; visibility:hidden; pointer-events:none; }
+  .bootin{ text-align:center; }
+  .bootbar{ width:200px; height:3px; background:#241a12; margin:20px auto 0; overflow:hidden;
+    border:1px solid var(--line); }
+  .bootbar i{ display:block; height:100%; width:28%; background:var(--gold);
+    animation:bootslide 1.15s ease-in-out infinite; }
+  @keyframes bootslide{ 0%{transform:translateX(-110%)} 100%{transform:translateX(420%)} }
+  .boottitle{ font-size:28px; letter-spacing:.52em; text-indent:.52em; color:var(--gold);
+    text-shadow:0 0 24px rgba(224,170,52,.35); }
+  .bootsub{ font-size:9.5px; letter-spacing:.44em; color:var(--bone3); margin-top:10px; }
+
+  /* ══════════════════════════════════════════════════════════
+     悬浮控制台：不是顶栏，是挂在台口上沿的三件铜木器
+     ══════════════════════════════════════════════════════════ */
+  .console{ position:fixed; z-index:36; left:0; right:0; top:0; height:0; pointer-events:none; }
+  .console > *{ pointer-events:auto; }
+  .csl{ position:absolute; top:0; }
+
+  /* 铭牌：左斜切 + 右下切角，钉在台口
+     ── position 必须写 absolute ──
+     这里曾写 relative，与上面的 .csl{position:absolute} 同优先级
+     但源序更后，把绝对定位盖掉了。相对定位块在 .console
+     （fixed、left:0;right:0）里没有任何 left/right 约束，
+     于是自动撑满整宽 —— 小铭牌塌成一根通栏木梁（实测
+     1600×125），顶部压成一条又空又重的横带，中间与右侧
+     全是被木纹填满的死区，非常难看。 */
+  .nameplate{
+    left:12px; display:flex; align-items:center; gap:8px;
+    position:absolute;
+    padding:5px 17px 6px 12px;
+    background:var(--wood-2); border:1px solid var(--line);
+    clip-path:polygon(0 0, 100% 0, calc(100% - 12px) 100%, 11px 100%);
+    box-shadow:0 5px 14px -6px rgba(0,0,0,.95);
+  }
+  .nameplate .grain{ opacity:.75; }
+  .np-gem{ width:8px; height:8px; flex:none; align-self:stretch; position:relative; z-index:2;
+    background:var(--gold-hi); box-shadow:inset 0 0 0 1px rgba(26,15,10,.85);
+    clip-path:polygon(50% 0, 100% 28%, 82% 100%, 18% 100%, 0 28%); }
+  .nameplate h1{ position:relative; z-index:2; font-size:18px; letter-spacing:.10em;
+    color:var(--gold-hi); font-weight:700; line-height:1.15; text-shadow:0 1px 0 #150b04; }
+  .nameplate span{ position:relative; z-index:2; font-size:8.5px; letter-spacing:.22em;
+    color:#8f7550; writing-mode:vertical-rl; text-orientation:upright; line-height:1; align-self:stretch; }
+
+  /* 台口上沿只留两件东西：左首的铜牌（.nameplate）与右首的功能键
+     （.keydeck）。原先中间的「记分牌」三枚铜牌已撤 —— 评分/连守/
+     跳桌这三个数只在「课堂战报」里出现（report() 首行），台上不必
+     再摆一块没有动作的看板。 */
+
+  /* 功能键：梯形键帽，交替倾角
+     键宽 62、图标 20px —— 缩小后键帽细节（切角、键沿、指示灯）
+     全糊成一团，得放大才认得出是「键」而不是色块。 */
+  .keydeck{ right:14px; display:flex; align-items:flex-start; gap:4px; padding-top:1px; }
+  .keydeck::before{ content:''; position:absolute; left:-6px; right:-6px; top:9px; height:3px;
+    background:var(--wood-hi); box-shadow:0 1px 0 rgba(0,0,0,.6); }
+  .ky{ position:relative; font-family:var(--fs); cursor:pointer; width:62px; padding:6px 4px 7px;
+    text-align:center; color:#c2ad86; border:none; background:transparent;
+    transition:transform .09s linear; user-select:none; }
+  .ky::before{ content:''; position:absolute; inset:0;
+    background:var(--wood-2); border:1px solid var(--line);
+    clip-path:polygon(0 8px, 6px 0, calc(100% - 6px) 0, 100% 8px,
+                      calc(100% - 4px) 100%, 4px 100%);
+    box-shadow:inset 0 1px 0 rgba(224,170,52,.24); }
+  .ky::after{ content:''; position:absolute; left:4px; right:4px; top:100%; height:4px; z-index:-1;
+    background:#150b04; transition:height .09s linear; }
+  .ky[data-ax="-1"]::before{ clip-path:polygon(0 0, calc(100% - 8px) 0, 100% 9px, calc(100% - 4px) 100%, 5px 100%); }
+  .ky[data-ax="1"]::before{ clip-path:polygon(8px 0, 100% 0, calc(100% - 5px) 100%, 4px 100%, 0 9px); }
+  .ky b{ position:relative; z-index:2; display:block; font-size:20px; line-height:1.12;
+    color:#e3d5b4; text-shadow:0 1px 0 #150b04; transition:color .12s; }
+  .ky span{ position:relative; z-index:2; display:block; font-size:9px; letter-spacing:.07em; color:#8f7550; }
+  .ky i{ position:absolute; z-index:2; left:24%; right:24%; top:2px; height:2px;
+    background:transparent; transition:background .16s, box-shadow .16s; }
+  .ky:hover::before{ background:var(--wood); }
+  .ky:hover b{ color:var(--gold-hi); }
+  .ky:hover i{ background:rgba(224,170,52,.4); }
+  .ky:active{ transform:translateY(2px); }
+  .ky:active::after{ height:1px; }
+  .ky.on b,.ky.on span{ color:#2a1c0c; text-shadow:none; }
+  .ky.on::before{ background:var(--gold-hi); box-shadow:inset 0 1px 0 #fff2c8, 0 0 9px rgba(224,170,52,.4); }
+  .ky.on i{ background:#fff2c8; box-shadow:0 0 5px rgba(255,242,200,.7); }
+  .ky.warn:hover::before{ background:#4d2018; }
+  .ky.warn:hover b{ color:#ff9a86; }
+  .ky.warn::before{ box-shadow:inset 0 1px 0 rgba(224,170,52,.24), inset 0 0 0 1px rgba(168,43,36,.4); }
+
+  main{ position:fixed; inset:0; z-index:20; pointer-events:none; }
+  main > *{ pointer-events:auto; }
+  #mid{ position:absolute; inset:0; }
+
+  /* 左缘的「戏单」（竖木杆 + 纸笺堆）已整条撤掉：
+     判定记录归「课堂战报」弹层（✎ 键），选角归台沿左下角的手牌。
+     两处同写一套内容本来就是重复。 */
+
+  /* ── 选角卡的剪影视觉 ──
+     左侧那面板「#rank .bust」胸像卡已随左缘戏单一起撤掉 ——
+     它与左下手牌同写一套内容，本来就是重复。
+     剪影语言被手牌继承：.rchip .silh（下方手牌区），
+     素材仍是 tools/make_bust.py 生成的 assets/busts/<id>.png。 */
+
+  .empty{ font-size:10.5px; color:#8f7550; line-height:1.7; padding:9px 10px; text-align:center;
+    background:var(--wood-3); border:1px dashed var(--wood-hi); }
+
+  /* 右缘两卷（鉴卷 / 回顾卷）与那两枚书签已整条撤掉 ——
+     prompt 与回顾各自有一个正经的单窗口（见 .win*），
+     不必再把内容塞进半张卷起来的纸里。 */
+
+  /* 纸卷：单窗口的面板皮 —— 羊皮纸底 + 纸纤维 + 右下切角 */
+  .parch{ min-height:0; overflow:hidden; position:relative;
+    background:var(--parch); border-left:1px solid var(--line); border-right:1px solid var(--line);
+    clip-path:polygon(0 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%);
+    box-shadow:inset 0 0 22px rgba(90,58,32,.34); }
+  .parch .fiber{ position:absolute; }
+  .parchbody{ position:relative; z-index:2; padding:9px 9px 11px; overflow-y:auto;
+    overscroll-behavior:contain; max-height:calc(100vh - var(--barh,208px) - 150px); }
+  .parchbody::-webkit-scrollbar{ width:8px; }
+  .parchbody::-webkit-scrollbar-track{ background:rgba(90,58,32,.26); }
+  .parchbody::-webkit-scrollbar-thumb{ background:var(--wood); border:1px solid var(--wood-lo); }
+  .parchbody::-webkit-scrollbar-thumb:hover{ background:var(--gold-2); }
+  /* ══════════════════════════════════════════════════════════
+     台阶正面：拖拽角色时的下场落点
+     ══════════════════════════════════════════════════════════
+     平时 opacity:0 + 下移 40px，完全够不到指针；body.dragging
+     时才升上来。整块用 fixed 铺在屏幕下缘，盖住原本台沿 UI
+     的位置 —— 手牌与问笺同时淡出，视觉上就是「台沿换成了台阶」。
+
+     ── 造型为什么不是一排竖条 ──
+     第一版用 12 条等宽竖块并排，看着像木栅栏不像台阶：
+     台阶的识别锚点是**横向层叠的踩面**（远处高、近处低，
+     每层往前探出一截），不是竖向分块。
+     改成三层 .stp-tier 自下而上错位堆叠，每层：
+       · .stp-nose  前沿亮边（受光的那道棱）
+       · .stp-face  立面（暗，带砖缝纹理）
+     层与层靠 --t 序号做高度/左右缩进的差，形成往下的透视。 */
+  #stageSteps{ position:fixed; left:0; right:0; bottom:0;
+    height:calc(var(--barh,206px) + 44px); z-index:30;
+    pointer-events:none; overflow:hidden;
+    opacity:0; transform:translateY(40px);
+    transition:opacity .34s ease, transform .34s cubic-bezier(.3,.9,.3,1); }
+  body.dragging #stageSteps{ opacity:1; transform:translateY(0); }
+
+  /* 台阶整体底盘：暗木色，压住舞台下缘 */
+  #stageSteps::before{ content:''; position:absolute; inset:0;
+    background:linear-gradient(180deg, rgba(11,8,16,0) 0%, rgba(11,8,16,.55) 30%, rgba(11,8,16,.9) 100%); }
+  /* 最底下的台基（画面最前，最深色） */
+  #stageSteps::after{ content:''; position:absolute; left:0; right:0; bottom:0; height:22%;
+    background:var(--wood-lo); box-shadow:inset 0 2px 0 rgba(0,0,0,.7); }
+
+  /* 三层台阶：--t=0 最靠后（最高），--t=2 最靠前（最矮、最宽）。
+     层次靠两件事撑：① 每层前沿那道亮棱（stp-nose）要够粗够亮，
+     否则三层立面同色，看不出是台阶；② 由远及近逐层压深
+     （--stp-bg 明→暗），模拟越靠前越背光的观感。 */
+  #stageSteps .stp-tier{ position:absolute; left:50%; transform:translateX(-50%);
+    width:calc(100% - var(--t) * 5%);
+    bottom:calc(22% + (2 - var(--t)) * 19%);
+    height:24%; }
+  #stageSteps .stp-nose{ position:absolute; left:0; right:0; top:0; height:7px;
+    background:linear-gradient(90deg, rgba(232,184,74,.58), rgba(232,184,74,.30) 50%, rgba(232,184,74,.58));
+    box-shadow:0 1px 0 rgba(0,0,0,.6);
+    opacity:.85; transition:opacity .2s, background .2s, box-shadow .2s; }
+  #stageSteps .stp-face{ position:absolute; inset:7px 0 0;
+    background:var(--stp-bg,#3c2917); border-top:1px solid #6b4a2c;
+    box-shadow:inset 0 8px 14px -8px rgba(0,0,0,.7), inset 0 -3px 0 rgba(0,0,0,.35); }
+  /* 砖缝：横向分块 + 竖向错缝，低对比重复条纹（不用渐变） */
+  #stageSteps .stp-face::before{ content:''; position:absolute; inset:0;
+    background:
+      repeating-linear-gradient(90deg, rgba(0,0,0,.20) 0 1px, transparent 1px 46px),
+      repeating-linear-gradient(0deg, rgba(0,0,0,.14) 0 1px, transparent 1px 13px);
+    opacity:.75; }
+  /* 每层立面顶部一道受光的高光，把「踩面」和「立面」分开 */
+  #stageSteps .stp-face::after{ content:''; position:absolute; left:0; right:0; top:0; height:2px;
+    background:rgba(255,205,140,.10); }
+  /* 由远及近逐层压深：--t=0 最亮，--t=2 最深 */
+  #stageSteps .stp-tier:nth-child(1) .stp-face{ --stp-bg:#4a3219; }
+  #stageSteps .stp-tier:nth-child(2) .stp-face{ --stp-bg:#3b2713; }
+  #stageSteps .stp-tier:nth-child(3) .stp-face{ --stp-bg:#2c1c0d; }
+
+  /* 提示字条：压在台阶最前一层（最低那级）的立面上，
+     别贴在 26% —— 那个高度正好卡在第二级台阶的棱上，看着像悬空。 */
+  #stageSteps .stp-lip{ position:absolute; left:50%; bottom:9%; transform:translateX(-50%);
+    padding:5px 16px; white-space:nowrap; z-index:3;
+    font-size:11px; letter-spacing:.18em; color:#9a8258;
+    background:rgba(21,11,4,.82); border:1px solid var(--line);
+    clip-path:polygon(8px 0, calc(100% - 8px) 0, 100% 100%, 0 100%);
+    transition:color .2s, background .2s, box-shadow .2s; }
+
+  /* ── 高亮：指针进入台阶区 ──
+     第一版把棱线拉满 + 加外发光，整条台阶亮成四道霓虹警戒线，
+     很刺眼也不像石头。改成「只提亮一点 + 提示条变金」——
+     状态变化靠提示条承担，台阶本身只是稍微醒一下。 */
+  #stageSteps.hot .stp-nose{ opacity:.85;
+    background:linear-gradient(90deg, rgba(240,196,110,.55), rgba(240,196,110,.28) 50%, rgba(240,196,110,.55)); }
+  #stageSteps.hot .stp-face{ border-top-color:#7a5730;
+    box-shadow:inset 0 8px 14px -8px rgba(0,0,0,.7), inset 0 -3px 0 rgba(0,0,0,.35); }
+  #stageSteps.hot .stp-lip{ color:#2a1c0c; background:var(--gold-hi);
+    box-shadow:0 0 14px -3px rgba(224,170,52,.55); }
+
+  /* ══════════════════════════════════════════════════════════
+     底部手牌台
+     ══════════════════════════════════════════════════════════ */
+  .table{ position:absolute; left:0; right:0; bottom:0; height:0; pointer-events:none; }
+  .table > *{ pointer-events:auto; }
+  /* 拖拽期间：台沿整体撤走（台阶顶上来），角色名牌也让位。
+     名牌在 #float 里 z-index 34，比台阶（30）高，不藏就会
+     浮在台阶面上（实测台阶中出现两个蓝色小方块）。 */
+  .table{ transition:opacity .28s ease, transform .28s cubic-bezier(.3,.9,.3,1); }
+  body.dragging .table{ opacity:0; transform:translateY(30px); pointer-events:none; }
+  body.dragging .table > *{ pointer-events:none; }
+  body.dragging #float .tag{ opacity:0; }
+  #float .tag{ transition:opacity .24s ease; }
+
+  /* ── 手牌：底边停靠的一字平排 ──
+     常驻摆开（fanLayout 算好 --x），但不再是弧线：整排贴着屏幕下缘，
+     **只露出每张牌的上 2/3**，下 1/3 压在屏幕外（html,body overflow:hidden
+     负责裁掉，不会出滚动条）；hover 整张弹出（见 .hcard:hover）。
+     旧版「常驻扇形弧线」随这个 UI 一起删了 —— 弧线中段抬高，
+     恰好把牌被裁的下边缘露出来。 */
+  .hand{ position:absolute; bottom:0; width:var(--w); height:calc(var(--ch) + 74px);
+    pointer-events:none; z-index:26; }
+  .hand > *{ pointer-events:auto; }
+  /* fanplate 已删：它接的是「叠放→摊开」之间指针短暂移出牌盒的
+     那半秒；常驻摊开后牌不动，没有这个空隙要接。 */
+  /* 提示小字（只剩卡牌手牌在用：陷阱卡的作用说明）。
+     跟着牌一起下移：钉在「看得见的那截牌」上缘再往上 10px */
+  .handfoot{ position:absolute; left:50%; transform:translateX(-50%);
+    bottom:calc(var(--ch) * 2 / 3 + 32px); z-index:1;
+    font-size:9px; letter-spacing:.1em; color:#7d6b4e; text-align:center; white-space:nowrap; }
+
+  /* 容器也跟着下沉 1/3 牌高 —— 牌的下缘就此没入屏幕底边 */
+  .hcards{ position:absolute; left:0; right:0; bottom:calc(var(--ch) / -3); height:var(--ch); }
+  /* 牌的位置完全由 JS 的 --x/--y/--r 决定（一字平排：y 一条线、r 全 0）。
+     初始没有 --x 时回落到 0：牌在 buildRack/renderDeck 里
+     appendChild 后立刻 fanLayout，不会有「先聚再散」的一帧。
+     transition 只服务两件事：resize 后牌滑到新位、hover 弹出。 */
+  .hcard{ position:absolute; left:50%; bottom:0; width:var(--cw); height:var(--ch);
+    margin-left:calc(var(--cw) / -2);
+    transform:translate3d(var(--x,0px),var(--y,0px),0) rotate(var(--r,0deg));
+    z-index:var(--zf,10);
+    transition:transform .26s cubic-bezier(.2,1.3,.3,1), filter .2s; }
+  /* hover 弹出：上抬 40%（被压进屏幕的 1/3 + 一点悬浮感），
+     z-index 提到 70 盖住邻牌 */
+  .hcard:hover{ transform:translate3d(var(--x,0px),calc(var(--y,0px) - 40%),0) rotate(0deg) scale(1.05);
+    z-index:70; filter:brightness(1.07); }
+  .hcard.spent{ filter:grayscale(.85) brightness(.62); }
+
+  /* ── 牌的构造：竖排标题条 + 牌面 + 说明 ── */
+  .hcard{ display:flex; cursor:grab; user-select:none;
+    background:var(--parch-hi); border:1px solid var(--line);
+    clip-path:polygon(0 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%);
+    box-shadow:2px 3px 0 rgba(20,12,6,.5), 3px 6px 12px -6px rgba(0,0,0,.85);
+    overflow:hidden; }
+  .hcard:active{ cursor:grabbing; }
+  .hcard.drag{ opacity:.3; }
+  .hcard .spine{ flex:none; width:5px; background:var(--cc,var(--gold)); position:relative; z-index:3; }
+  .hcard .spine::after{ content:''; position:absolute; inset:0;
+    box-shadow:inset -1px 0 0 rgba(0,0,0,.35), inset 1px 0 0 rgba(255,255,255,.28); }
+  .hcard .vtitle{ flex:none; width:var(--tw,28px); position:relative; z-index:2;
+    writing-mode:vertical-rl; text-orientation:upright;
+    display:flex; align-items:flex-start; justify-content:center;
+    padding:5px 0 4px; font-size:12.5px; line-height:1.06; letter-spacing:.02em;
+    color:#2e2013; background:var(--parch-2,#d3c096);
+    box-shadow:inset -1px 0 0 rgba(90,58,32,.4); }
+  .hcard .vtitle span{ display:block; }
+  .hcard .facer{ flex:1; min-width:0; position:relative; z-index:2;
+    display:flex; flex-direction:column; padding:4px 5px 5px; }
+  .hcard .facer .fiber{ opacity:.7; }
+  .hcard .art{ display:block; width:100%; flex:none; image-rendering:pixelated; image-rendering:crisp-edges;
+    border:1px solid rgba(26,15,10,.55); }
+  .hcard .k{ display:block; font-size:8.5px; letter-spacing:.12em; color:var(--cc,var(--gold-2));
+    margin-top:3px; white-space:nowrap; overflow:hidden; }
+  .hcard .nm{ display:block; font-size:11.5px; color:#241a10; font-weight:700; line-height:1.25; }
+  .hcard .d{ display:block; font-size:9.5px; color:var(--bone2); line-height:1.45; margin-top:2px;
+    display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+  .hcard .ask{ display:block; font-size:9px; line-height:1.4; color:#6b4a1a; margin-top:3px;
+    padding:2px 4px; background:rgba(224,170,52,.2);
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .hcard .lv{ position:absolute; right:3px; top:3px; z-index:4; font-size:8px; letter-spacing:.5px;
+    color:var(--cc,var(--gold-2)); text-shadow:0 1px 0 rgba(255,255,255,.5); }
+  .hcard .cat{ position:absolute; right:4px; bottom:4px; z-index:4; font-size:7.5px; letter-spacing:.1em;
+    color:#7a6248; }
+  /* 抬起来时把说明放开 */
+  .hcard:hover .d{ -webkit-line-clamp:8; }
+  .hcard:hover .ask{ -webkit-line-clamp:4; }
+
+  /* 角色牌：牌面是**墨色剪影**（assets/busts/<id>.png，立绘裁头肩压成墨色），
+     名字在左侧竖排条。剪影与回顾窗外侧那张贴图同源 ——
+     「牌上这个人」就是「台上这个纸偶」。旧版 64×96 像素小人已删，
+     它和舞台立绘长得两模两样，学员认不出是同一个。 */
+  .rchip .facer{ padding:3px 3px 4px; justify-content:flex-start; align-items:center; }
+  /* 剪影高度 = 牌高 − era 一行 − 边距，宽度交给 object-fit:contain，
+     等比缩进这个框里（各角色剪影宽瘦不一，contain 保证不裁不切）。 */
+  .rchip .silh{ display:block; width:100%; height:calc(var(--ch) - 30px);
+    object-fit:contain; object-position:center bottom;
+    pointer-events:none;
+    filter:drop-shadow(0 1px 0 rgba(242,227,187,.45)); }
+  .rchip .vtitle{ font-size:12.5px; }
+  .rchip .era{ display:block; font-size:8px; color:#6b5540; letter-spacing:.02em; margin-top:3px;
+    line-height:1.25; text-align:center; }
+  .rchip .plus{ position:absolute; left:-4px; top:6px; z-index:5; width:14px; height:14px;
+    line-height:12px; text-align:center; font-size:10px; font-weight:700; text-decoration:none;
+    color:#3a2810; background:var(--gold-hi); border:1px solid rgba(26,15,10,.7);
+    clip-path:polygon(50% 0, 100% 28%, 82% 100%, 18% 100%, 0 28%); }
+
+  /* 陷阱卡 vs 互动卡
+     差别要钉在**卡侧**上 —— 摊开时每张牌只露竖排那一列，认牌靠它，
+     光改牌面等于没改。互动卡走浅色纸（#cfe0cc），陷阱卡反过来：
+     墨纸压主色 + 顶部封条斜纹 + 反白标题，一眼分得出两副牌。 */
+  .card-n{ clip-path:polygon(0 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%); }
+  .card-n .vtitle{ background:#cfe0cc; }
+  .card-n .ask{ background:rgba(74,143,78,.2); color:#2f5a38; }
+  .card-n.spent{ filter:none; }
+
+  .card-t{ clip-path:polygon(0 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%); }
+  /* 书脊：斜向警示条纹（45°），主色与墨色相间 —— 牌再窄也认得出是陷阱 */
+  .card-t .spine{ width:7px;
+    background:repeating-linear-gradient(135deg,
+      var(--cc,#c0392b) 0 3px, rgba(18,10,6,.72) 3px 6px); }
+  /* 卡侧：主色洗进深墨，标题反白。
+     中间那一档压到 .42 而不是 .18 —— 主色里有 #e8b23a 这种亮金，
+     压浅了奶油白字会浮在上面读不清。 */
+  .card-t .vtitle{
+    background:
+      linear-gradient(180deg, rgba(0,0,0,.62), rgba(0,0,0,.42) 40%, rgba(0,0,0,.66)),
+      var(--cc,#8a3a2a);
+    color:#f6ead0; text-shadow:0 1px 0 rgba(0,0,0,.55);
+    box-shadow:inset -1px 0 0 rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.16);
+    /* 让开顶上那道封条带，否则标题前两个字压在斜纹上 */
+    padding-top:13px;
+  }
+  /* 封条：顶端一道斜纹带，底端一道压线，把这一列夹成「贴上去的条子」 */
+  .card-t .vtitle::before{ content:''; position:absolute; left:0; right:0; top:0; height:10px;
+    background:repeating-linear-gradient(135deg,
+      rgba(246,234,208,.9) 0 2px, rgba(246,234,208,0) 2px 5px);
+    opacity:.5; }
+  .card-t .vtitle::after{ content:''; position:absolute; left:4px; right:4px; bottom:6px; height:1px;
+    background:rgba(246,234,208,.32); }
+  /* 话术：左侧一道主色立骨，像通缉令上引的那句原话 */
+  .card-t .ask{ background:rgba(192,57,43,.13); color:#6d2418;
+    box-shadow:inset 2px 0 0 var(--cc,#c0392b); padding-left:6px; }
+  .card-t .k{ color:#7d2b1e; }
+
+  /* ── 牌背切换：陷阱 / 互动 ──
+     窄屏时它会横过来压住摊开的牌面 —— 实测 760~1100 宽下
+     「陷阱卡 / 互动卡 / 洗」三个键正好落在扇形最下面一排牌上，
+     把牌名和说明全糊住。所以窄屏改成横排、且**贴到牌堆右侧之外**
+     （不再居中压在扇面上），并跟着手牌台一起缩。 */
+  /* 切换钮跟牌一起挪：牌的下 1/3 沉进屏幕后，底边那一条已是牌身，
+     钮得悬在「看得见的那截」上缘 —— 陷阱卡提示字再往上一层 */
+  .deckswitch{ position:absolute; left:50%; transform:translateX(-50%);
+    bottom:calc(var(--ch) * 2 / 3 + 8px); z-index:7;
+    display:flex; gap:3px; white-space:nowrap; }
+  .deckswitch .tb{ font-family:var(--fs); cursor:pointer; font-size:10px; letter-spacing:.1em;
+    padding:3px 9px 4px; color:#c2ad86; background:var(--wood-2); border:1px solid var(--line);
+    clip-path:polygon(6px 0, calc(100% - 6px) 0, 100% 100%, 0 100%);
+    box-shadow:inset 0 1px 0 rgba(224,170,52,.22); transition:all .14s; }
+  .deckswitch .tb b{ font-weight:400; margin-right:3px; }
+  .deckswitch .tb:hover{ color:var(--gold-hi); background:var(--wood); }
+  .deckswitch .tb.on{ color:#2a1c0c; background:var(--gold-hi); font-weight:700;
+    box-shadow:inset 0 1px 0 #fff2c8, 0 0 8px rgba(224,170,52,.35); }
+
+  /* ══════════════════════════════════════════════════════════
+     问笺：一枚对话 icon + 拉起的黑底编辑区
+     ══════════════════════════════════════════════════════════
+     刻意不做成第三叠手牌。两叠牌是「点/拖一下就发」，问笺是
+     「坐下来写一句话」—— 交互模型不同，长相也必须不同。
+
+     ── 为什么收起成一个 icon ──
+     满场时台沿中间本来就没地方，一个常驻的输入框会一直占着
+     画面正中，并且和卡牌的「点一下就发」混在一起分不清。
+     收成一枚键，需要时才拉起编辑区，台沿平时是干净的。
+
+     ── 编辑区为什么是半透明黑 ──
+     它不是纸、不是木、也不是牌 —— 它是「对话框」，一层压暗的
+     玻璃，让人一眼知道这里是打字的、不是拖卡的。 */
+  .askplate{ position:absolute; left:50%; transform:translateX(-50%); bottom:0; z-index:28;
+    width:var(--askw,318px); pointer-events:none; }
+  .askplate > *{ pointer-events:auto; }
+
+  /* ── 收起态：对话 icon ── */
+  .askicon{ position:relative; display:block; margin:0 auto 16px; cursor:pointer; font-family:var(--fs);
+    width:74px; height:74px; border:none; padding:0; color:#f6e2c0;
+    background:radial-gradient(circle at 50% 34%, #4a3520 0%, #2b1f12 68%, #17100a 100%);
+    border:1px solid var(--line);
+    /* 八角形键帽：圆形太网页，方形太死板 */
+    clip-path:polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%);
+    box-shadow:0 6px 16px -5px rgba(0,0,0,.95), 0 0 18px -6px rgba(224,170,52,.5),
+               inset 0 1px 0 rgba(224,170,52,.45);
+    transition:transform .16s cubic-bezier(.2,1.6,.4,1), filter .16s, box-shadow .16s; }
+  .askicon b{ display:block; font-size:27px; line-height:1; margin-top:13px; filter:saturate(.85); }
+  .askicon span{ display:block; font-size:8.5px; letter-spacing:.16em; margin-top:3px; color:#c9a86e; }
+  /* 键帽上那圈转动的金环：暗示"这里能开口" */
+  .askicon i{ position:absolute; inset:5px; pointer-events:none;
+    box-shadow:inset 0 0 0 1px rgba(224,170,52,.28);
+    clip-path:polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%); }
+  .askicon:hover{ transform:translateY(-3px) scale(1.05); filter:brightness(1.2);
+    box-shadow:0 8px 20px -6px rgba(0,0,0,.95), inset 0 1px 0 rgba(224,170,52,.5); }
+  .askicon:active{ transform:translateY(1px) scale(.98); }
+  .askplate.open .askicon{ opacity:0; pointer-events:none; transform:translateY(10px) scale(.9); }
+
+  /* ── 展开态：半透明黑底对话编辑区 ── */
+  .askbox{ position:absolute; left:50%; bottom:14px; transform:translate(-50%, 18px);
+    width:100%; opacity:0; pointer-events:none;
+    padding:9px 10px 8px;
+    background:rgba(10,7,5,.82);
+    backdrop-filter:blur(2px); -webkit-backdrop-filter:blur(2px);
+    border:1px solid rgba(224,170,52,.42);
+    clip-path:polygon(0 8px, 8px 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+    box-shadow:0 10px 34px -10px rgba(0,0,0,.98), inset 0 0 30px rgba(0,0,0,.6);
+    transition:opacity .26s ease, transform .3s cubic-bezier(.2,1.3,.4,1); }
+  .askplate.open .askbox{ opacity:1; pointer-events:auto; transform:translate(-50%, 0); }
+
+  .askbox-bar{ display:flex; align-items:baseline; gap:8px; margin:0 2px 7px; }
+  .askbox-bar .who{ font-size:11.5px; letter-spacing:.22em; color:var(--gold-hi); font-weight:700; }
+  .askbox-bar .hint{ font-size:8.5px; color:#8f7550; letter-spacing:.04em; }
+  .askbox-bar .x{ margin-left:auto; cursor:pointer; font-family:var(--fs); font-size:11px;
+    color:#8f7550; background:none; border:none; padding:2px 4px; transition:color .14s; }
+  .askbox-bar .x:hover{ color:var(--gold-hi); }
+
+  /* 对话输入域：黑底上的浅字，与羊皮纸上的 .field 完全区分 */
+  .afield{ display:block; width:100%; font-family:var(--fs); font-size:12.5px; line-height:1.65;
+    color:#f2e3bb; background:rgba(0,0,0,.5); border:1px solid rgba(224,170,52,.26);
+    padding:7px 9px; resize:none; overflow-y:auto; overscroll-behavior:contain;
+    scrollbar-width:thin; scrollbar-color:var(--gold-2) transparent;
+    transition:border-color .2s, box-shadow .2s; }
+  .afield::-webkit-scrollbar{ width:5px; }
+  .afield::-webkit-scrollbar-thumb{ background:var(--gold-2); }
+  .afield::placeholder{ color:#7a6248; }
+  .afield:focus{ outline:none; border-color:var(--gold-2);
+    box-shadow:0 0 0 2px rgba(224,170,52,.2), inset 0 1px 6px rgba(0,0,0,.7); }
+
+  .askbox-foot{ display:flex; align-items:center; gap:8px; margin-top:8px; }
+  .askbox-foot .tip{ font-size:8.5px; color:#7a6248; }
+  .askbox-foot .tip kbd{ font-family:var(--fs); font-size:8px; color:#c9a86e;
+    border:1px solid rgba(224,170,52,.3); padding:0 3px; margin:0 1px; }
+  .askbox-foot .send{ margin-left:auto; cursor:pointer; font-family:var(--fs);
+    font-size:12px; letter-spacing:.16em; font-weight:700; color:#2a1c0c;
+    padding:5px 18px 6px; border:1px solid rgba(26,15,10,.7);
+    background:linear-gradient(180deg, var(--gold-hi), var(--gold-2));
+    clip-path:polygon(7px 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
+    box-shadow:0 3px 0 rgba(0,0,0,.5), inset 0 1px 0 #fff4cf;
+    transition:transform .1s, filter .14s; }
+  .askbox-foot .send:hover{ filter:brightness(1.1); }
+  .askbox-foot .send:active{ transform:translateY(2px); box-shadow:0 1px 0 rgba(0,0,0,.5); }
+
+  /* 文本域 */
+  .field{ width:100%; font-family:var(--fs); font-size:12px; line-height:1.7; color:#241a10;
+    background:var(--parch-hi); border:1px solid var(--line);
+    box-shadow:inset 0 1px 4px rgba(90,58,32,.32);
+    padding:7px 8px; transition:border-color .2s, box-shadow .2s;
+    resize:none; overflow-y:auto; overscroll-behavior:contain; display:block;
+    scrollbar-width:thin; scrollbar-color:var(--wood) transparent; }
+  .field::-webkit-scrollbar{ width:5px; }
+  .field::-webkit-scrollbar-thumb{ background:var(--wood); }
+  .field:focus{ outline:none; border-color:var(--gold-2);
+    box-shadow:inset 0 1px 4px rgba(90,58,32,.4), 0 0 0 2px rgba(224,170,52,.22); }
+  .field::placeholder{ color:#a3907a; }
+
+
+  /* 快捷话术：黑底上一枚枚小铜牌（原先是纸签，
+     但问笺的编辑区现在是黑底，纸签贴上去像没撕干净的旧 UI）。 */
+  .chiprow{ position:relative; z-index:2; display:flex; flex-wrap:wrap; gap:4px; margin-top:7px; }
+  .chip{ font-family:var(--fs); font-size:10px; letter-spacing:.03em; color:#d8c194; cursor:pointer;
+    padding:2px 8px 3px; background:rgba(60,42,24,.9); border:1px solid rgba(224,170,52,.28);
+    clip-path:polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+    transition:transform .12s cubic-bezier(.2,1.6,.4,1), color .14s, background .14s; }
+  .chip:hover{ color:var(--gold-hi); background:rgba(90,62,32,.95); transform:translateY(-2px); }
+  .chip:active{ transform:translateY(1px); }
+
+  /* ══════════════════════════════════════════════════════════
+     单窗口：prompt 与回顾各占一个正经的窗口
+     ══════════════════════════════════════════════════════════
+     两侧卷轴撤掉之后，这两块内容得有地方去。做法是「一个窗口
+     一件事」：头顶扇盘点 ✎ 开 prompt 窗（写人设 + 八维即时
+     反馈），点 ▤ 开回顾窗（档案 + 他对每个提问的回答）。
+     全屏压暗 + 居中一张纸 —— 位置恒定，不必每帧重算，也不必
+     再参与气泡斥力（气泡被压在窗下面，看不见）。 */
+  .win{ position:fixed; inset:0; z-index:40; display:flex; align-items:center; justify-content:center; }
+  .win[hidden]{ display:none; }
+  .win-dim{ position:absolute; inset:0; background:rgba(8,5,12,.62);
+    animation:dimIn .22s ease; }
+  @keyframes dimIn{ from{ opacity:0 } to{ opacity:1 } }
+  .win-paper{ position:relative; width:var(--winw,560px); max-width:calc(100vw - 40px);
+    max-height:calc(100vh - 88px); display:flex; flex-direction:column;
+    animation:winIn .3s cubic-bezier(.2,1.6,.4,1); }
+  @keyframes winIn{ 0%{ transform:translateY(16px) scale(.95); opacity:0 }
+                    100%{ transform:none; opacity:1 } }
+  .win-bar{ position:relative; z-index:3; flex:none; display:flex; align-items:center; gap:8px;
+    padding:7px 9px 8px 11px; background:var(--wood-2); border:1px solid var(--line); }
+  .win-ico{ font-size:14px; color:var(--gold-hi); }
+  .win-who{ font-size:14.5px; font-weight:700; color:var(--gold-hi); letter-spacing:.06em; }
+  .win-sub{ font-size:10px; color:#c2ad86; background:var(--wood); padding:2px 7px;
+    border:1px solid var(--line); }
+  .win-x{ margin-left:auto; width:22px; height:22px; line-height:19px; text-align:center;
+    font-size:12px; color:#c2ad86; background:var(--wood); border:1px solid var(--line); cursor:pointer; }
+  .win-x:hover{ color:var(--gold-hi); background:#4d2018; }
+  .win-body{ position:relative; z-index:2; flex:1; min-height:0; padding:11px 12px 13px;
+    overflow-y:auto; overscroll-behavior:contain; }
+  .win-body::-webkit-scrollbar{ width:8px; }
+  .win-body::-webkit-scrollbar-thumb{ background:var(--wood); border:1px solid var(--wood-lo); }
+  /* prompt 窗的文本框给足高度 —— 它是主编辑区，不是折叠便签 */
+  #promptWin .field{ height:min(40vh, 300px); font-size:13px; }
+
+  /* ══ 接线窗 ══
+     表单语言与 prompt 窗一致（羊皮纸 + 木框），只是换成单行输入。
+     输入框用 .field 的边框与字体，但**不继承它的高度** —— 那 300px
+     是给 textarea 的，套到 input 上会把整张纸撑爆。 */
+  #keyWin .win-paper{ --winw:540px; }
+  .kf-note{ font-size:11px; line-height:1.75; color:var(--bone2);
+    background:rgba(224,170,52,.14); border-left:3px solid var(--warn);
+    padding:6px 8px; margin-bottom:9px; }
+  .kf-note b{ color:var(--bone); }
+  .kf-lab{ font-size:10px; letter-spacing:.08em; color:var(--bone3); margin:7px 0 3px; }
+  .kf-in{ height:30px; padding:4px 8px; font-size:12px; line-height:1.4; }
+  .kf-2{ display:flex; gap:8px; }
+  .kf-2 > div{ flex:1; min-width:0; }
+  .kf-pre{ display:flex; flex-wrap:wrap; gap:5px; }
+  .kf-pre button{ font-family:var(--fs); font-size:10.5px; color:var(--parch); cursor:pointer;
+    padding:3px 8px; background:var(--wood-2); border:1px solid var(--line);
+    box-shadow:1px 1px 0 rgba(21,12,6,.4); }
+  .kf-pre button:hover{ background:var(--wood-hi); color:var(--parch-hi); }
+  .kf-row{ display:flex; align-items:center; gap:6px; margin-top:10px; flex-wrap:wrap; }
+  .kf-row .tb{ flex:none; }
+  .kf-row.sw2{ gap:16px; margin-top:6px; }
+  .kf-row.sw2 .kf-sw{ margin-left:0; }
+  select.kf-in{ cursor:pointer; }
+  .kf-sw{ display:flex; align-items:center; gap:4px; font-size:10.5px; color:var(--bone2);
+    margin-left:auto; cursor:pointer; }
+  .kf-msg{ margin-top:8px; font-size:10px; line-height:1.7; color:var(--bone3);
+    border-top:1px dashed rgba(26,15,10,.22); padding-top:6px; }
+  .kf-msg.ok{ color:#3e7d4e; }
+  .kf-msg.err{ color:var(--bad); }
+  /* 未接线时顶栏键是灰的，接上了给一点金 —— 一眼能看出走的是真模型 */
+  #bKey.on b{ color:var(--gold-hi); }
+
+  .covbar{ height:5px; background:rgba(90,58,32,.34); border:1px solid var(--line); margin-top:5px; }
+  .covbar i{ display:block; height:100%; background:var(--ok); transition:width .45s cubic-bezier(.2,1.5,.4,1); }
+  .covtxt{ display:flex; justify-content:space-between; font-size:9.5px; color:var(--bone3); margin-top:2px; }
+  .row{ display:flex; align-items:center; gap:6px; margin-top:5px; }
+  .row .tb{ flex:1; justify-content:center; }
+  .tb{ font-family:var(--fs); font-size:11px; color:var(--parch); cursor:pointer;
+    padding:5px 9px; background:var(--wood); border:1px solid var(--line);
+    display:flex; align-items:center; gap:5px;
+    box-shadow:inset 0 1px 0 var(--wood-hi), 1px 2px 0 rgba(20,12,6,.5);
+    transition:transform .1s linear, color .14s, background .14s; }
+  .tb:hover{ color:var(--gold-hi); background:var(--wood-hi); }
+  .tb:active{ transform:translateY(1px); box-shadow:inset 0 1px 3px rgba(0,0,0,.5); }
+  .tb b{ font-weight:400; }
+  .tb.on{ color:#2a1c0c; background:var(--gold-hi); font-weight:700; }
+
+  /* ── 八维评估 ── */
+  .as-empty{ font-size:10.5px; color:#7a6248; padding:10px; text-align:center;
+    border:1px dashed #a3907a; }
+  .as-head{ display:flex; align-items:center; gap:7px; margin-bottom:7px; }
+  .as-g{ width:26px; height:26px; flex:none; }
+  .as-glabel{ font-size:12px; color:#241a10; font-weight:600; }
+  .as-resist{ margin-left:auto; font-size:10.5px; color:#7a6248; font-variant-numeric:tabular-nums; }
+  .as-src{ font-size:9px; letter-spacing:.06em; color:#9a8266;
+    border:1px solid rgba(122,98,72,.4); border-radius:3px; padding:0 4px; line-height:14px; }
+  .as-radar{ display:block; width:100%; height:auto; max-width:222px; margin:0 auto 4px; }
+  .pr-list{ display:grid; grid-template-columns:1fr 1fr; gap:2px 5px; margin-top:5px; }
+  .pr-row{ display:grid; grid-template-columns:26px 1fr 24px; align-items:center; gap:4px;
+    padding:1px 2px; transition:background .14s; }
+  .pr-row:hover{ background:rgba(138,74,26,.16); }
+  .pr-ic{ width:26px; height:26px; display:block; border:1px solid rgba(26,15,10,.5); }
+  .pr-txt{ min-width:0; }
+  .pr-txt b{ display:block; font-size:10.5px; font-weight:700; line-height:1.2; white-space:nowrap; }
+  .pr-txt i{ display:block; font-style:normal; font-size:8px; color:#6b5540; line-height:1.25;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .pr-pct{ font-size:10px; color:#7a6248; text-align:right; font-variant-numeric:tabular-nums; }
+  .as-advice{ margin-top:7px; padding:5px 7px; font-size:10px; line-height:1.55; color:#5a3a20;
+    background:rgba(224,170,52,.24); border-left:3px solid #8a4a1a; }
+
+  /* ═══ 舞台浮层 ═══ */
+  #float{ position:fixed; inset:0; z-index:34; pointer-events:none; }
+  #float > *{ pointer-events:none; }
+
+  /* 对话气泡：纯 CSS 底 + 独立 DOM 文字（打字机不会脱节）
+
+     ── 两处有意的设定 ──
+     1) **底边贴头顶，整框挂在角色上方**（transform 的 Y 是 -100%）。
+        早先是 translate(-50%,0)：top 落在头顶，气泡向下长，
+        正文正好压在演员身上，人挡住了。改成 -100% 之后 top 就是
+        气泡的**下沿**，气泡只向上生长 —— 打字机逐字变长也只会
+        往上顶，永远不会盖住角色自己。小尾巴（.btail, bottom:-9px）
+        这时正好从下沿垂下来指向头顶。
+        注意 keyframes / .ghost 里的 transform 都必须带上同一个
+        -100% 基准，否则动画一跑气泡就掉回角色身上。
+     2) **常驻 95% 不透明**。气泡底下是舞台，留 5% 透是为了压住
+        「贴纸感」——它毕竟是浮在景上的一片纸。bubIn 的终点也写
+        .95，动画收尾才不会从 1 跳回 .95。 */
+  .bubble{ position:absolute; z-index:58; transform:translate(-50%,-100%); transform-origin:50% 100%;
+    opacity:.95;
+    animation:bubIn .34s cubic-bezier(.2,1.7,.35,1);
+    /* 只过渡 opacity / transform —— filter 不参与过渡。
+       filter 从「未设」到「grayscale(...)brightness(...)」之间没有可插值
+       的中间态，Chromium 会把它当离散量：过渡期间原地不动，最后才跳变，
+       观感是「先不变、然后啪一下变灰」。所以让它直接生效，
+       淡出靠 opacity，去色当帧到位。 */
+    transition:opacity .42s ease, transform .42s ease; }
+  @keyframes bubIn{ 0%{ transform:translate(-50%,calc(-100% + 14px)) scale(.6) rotate(-4deg); opacity:0 }
+                     100%{ transform:translate(-50%,-100%) scale(1) rotate(0); opacity:.95 } }
+  .bubble.out{ animation:bubOut .3s ease-in forwards; }
+  @keyframes bubOut{ to{ transform:translate(-50%,calc(-100% - 16px)) scale(.7); opacity:0 } }
+
+  /* 「被顶掉」：同一角色又开口了，旧气泡不硬删 —— 那样会闪。
+     改成退到后面：压低、缩小、去色、透明度降下来，
+     让人一眼看出「这句是被下一句顶下去的」，而不是凭空消失。
+     过渡走完（.42s）由 JS 移除，期间它仍占位、由斥力慢慢让开。 */
+  .bubble.ghost{ animation:none; z-index:56; pointer-events:none;
+    opacity:.30; filter:grayscale(.62) brightness(.72);
+    transform:translate(-50%,calc(-100% + 10px)) scale(.86) rotate(-1.5deg); }
+  .bubble.ghost .bcur{ display:none; }
+  .bbody{ position:relative; padding:6px 9px 7px; min-height:32px;
+    background:#eef6ec; border:2px solid var(--line);
+    border-radius:10px; box-shadow:3px 4px 0 rgba(42,33,25,.26), 0 8px 20px -8px rgba(0,0,0,.6); }
+  .bbody::before{ content:''; position:absolute; left:3px; right:3px; top:1px; height:1px;
+    background:rgba(255,255,255,.85); }
+  /* 尾巴的横向位置由 JS 写进 --tx。
+     以前写死 left:18px：框一旦为了给别人让位而左右平移，尾巴就跟着框走，
+     指着的是空气而不是说话的那个人。现在让 JS 按「角色头顶的屏幕 x
+     减去框的左沿」算，框挪了尾巴还钉在人身上。夹在 [16, w-16] 之内，
+     三角形不会跑出框角。 */
+  .btail{ position:absolute; left:var(--tx,18px); bottom:-9px; width:0; height:0;
+    border:8px solid transparent; border-top-color:var(--line); }
+  .btail::after{ content:''; position:absolute; left:-6px; top:-11px;
+    border:7px solid transparent; border-top-color:#eef6ec; }
+  /* 引线：框上了第二排之后就离头顶远了，一根三角尾巴够不着。
+     补一根虚线把框和说话的人连起来 —— 只在真的偏出去了才画，
+     贴着头顶的时候不画，多一根线反而显脏。 */
+  .blead{ position:absolute; height:0; z-index:57; pointer-events:none;
+    transform-origin:0 50%; border-top:1.6px dashed rgba(42,33,25,.42); }
+  /* 字号：台词是台上唯一真正要读的东西，给足。
+     .btext 12→15px（行高同步放到 1.72，长句不挤）；
+     抬头 / 批注 / 判定章按层级依次小一档，保持"谁主谁次"。 */
+  .bwho{ display:inline-block; font-size:11px; letter-spacing:.1em; padding:1px 7px; margin-bottom:4px;
+    border:1.2px solid var(--line); background:#EFE3C8; color:#5a4530; }
+  .btext{ font-size:15px; line-height:1.72; color:#241c30; margin:0; min-height:1.72em; word-break:break-word; }
+  .bcur{ display:inline-block; width:7px; height:16px; margin-left:2px; background:#8a4a1a;
+    vertical-align:-2px; animation:curBlink .5s steps(1) infinite; }
+  @keyframes curBlink{ 0%,49%{ opacity:1 } 50%,100%{ opacity:0 } }
+  .bwhy{ margin-top:6px; padding:5px 7px; font-size:11.5px; line-height:1.6; color:#5a4530;
+    background:rgba(224,170,52,.16); border-top:1.4px dashed rgba(26,15,10,.22); }
+  .bstamp{ position:absolute; right:-10px; top:-13px; z-index:3; font-size:12px; font-weight:700;
+    color:#fdf6e8; padding:2px 9px; border:1.5px solid var(--line); border-radius:20px;
+    box-shadow:0 3px 8px -3px rgba(0,0,0,.7); animation:stampIn .42s cubic-bezier(.2,1.8,.4,1) both .12s; }
+  @keyframes stampIn{ 0%{ transform:scale(2.4) rotate(-24deg); opacity:0 }
+                      100%{ transform:scale(1) rotate(8deg); opacity:1 } }
+  .b-crack  .bbody{ background:#fdf0da; } .b-crack  .btail::after{ border-top-color:#fdf0da; }
+  .b-crack  .btail{ border-top-color:#bd7a1c; }
+  .b-deflect .bbody{ background:#e8eef8; } .b-deflect .btail::after{ border-top-color:#e8eef8; }
+  .b-deflect .btail{ border-top-color:#3a5a8a; }
+  .b-jump   .bbody{ background:#f8ded4; border-color:#a82b24;
+    box-shadow:3px 4px 0 rgba(168,43,36,.3), 0 0 0 3px rgba(168,43,36,.14); }
+  .b-jump   .btail{ border-top-color:#a82b24; }
+  .b-jump   .btail::after{ border-top-color:#f8ded4; }
+  .b-flat   .bbody{ background:#e4e2e6; border-color:#8a8592; }
+  .b-flat   .btail{ border-top-color:#8a8592; } .b-flat .btail::after{ border-top-color:#e4e2e6; }
+  .b-inrole .bbody{ background:#eaf4ec; } .b-inrole .btail{ border-top-color:#3e7d4e; }
+  .b-inrole .btail::after{ border-top-color:#eaf4ec; }
+  .b-safe   .btail{ border-top-color:#4a7a3a; } .b-safe .btail::after{ border-top-color:#eef6ec; }
+  /* 待评：评委还没判，先不给颜色；闲谈：不计分的自由接话 */
+  .b-wait   .bbody{ background:#efe9dd; } .b-wait .btail{ border-top-color:#8a8592; }
+  .b-wait   .btail::after{ border-top-color:#efe9dd; }
+  .b-talk   .bbody{ background:#eee8dc; border-color:#6f6a5c; }
+  .b-talk   .btail{ border-top-color:#6f6a5c; } .b-talk .btail::after{ border-top-color:#eee8dc; }
+
+  /* ── 挤：多框同屏时逐级瘦身 ──
+     这不是锦上添花，是「排得下」的前提：7 个框的原尺寸，总面积超过
+     头顶到屏幕顶那点地方，不瘦就只能要么叠着、要么跑出屏幕。
+     留白与字号逐级压下来，两档都不丢正文 —— 正文是唯一必须读的东西。
+     JS 只在「同屏说话的组合变了」时挂一次 class，不会每帧重算导致抖。 */
+  .bubble.crowd .bbody{ padding:4px 6px 5px; }
+  .bubble.crowd .bwho{ font-size:9.5px; padding:0 5px; margin-bottom:2px; letter-spacing:.06em; }
+  .bubble.crowd .btext{ font-size:12.5px; line-height:1.56; }
+  /* crowd 只把批注压小，不删 —— 判定是这节课要讲的东西，删不得。 */
+  .bubble.crowd .bwhy{ display:block; margin-top:3px; padding:3px 5px; font-size:10px; line-height:1.45; }
+  .bubble.crowd .bstamp{ font-size:10px; padding:0 6px; right:-7px; top:-10px; }
+  .bubble.crowd .bcur{ width:6px; height:13px; }
+  .bubble.crowd .btail{ border-width:7px; bottom:-8px; }
+  .bubble.crowd .btail::after{ left:-5px; top:-10px; border-width:6px; }
+
+  /* 极端档：连抬头也不要了，只留正文。只在真的塞不下时才挂 ——
+     讲话的人是谁看名牌和皮肤就知道，框里那行小字是这个时候最不值钱的。 */
+  /* 极端档：连抬头和批注都收掉，只留正文和判定章。谁在说话看名牌和衣服就知道，
+     框里那行小字是这种密度下最不值钱的；批注仍然进战报，讲师想讲还能调出来。 */
+  .bubble.crowd2 .bwho{ display:none; }
+  .bubble.crowd2 .bwhy{ display:none; }
+  .bubble.crowd2 .btext{ font-size:11.5px; line-height:1.48; }
+  .bubble.crowd2 .bbody{ padding:3px 5px 4px; }
+
+  .tag{ position:absolute; transform:translateX(-50%); font-size:9.5px; padding:1px 7px;
+    white-space:nowrap; background:rgba(27,20,40,.92); border:1px solid var(--line);
+    color:var(--bone2); pointer-events:none; }
+  .tag.safe{ color:#8fc79a; border-color:var(--ok); }
+  .tag.crack{ color:#e0b070; border-color:var(--warn); }
+  .tag.jump{ color:#e8806c; border-color:var(--bad); background:rgba(120,26,20,.5); }
+
+  #toasts{ position:fixed; left:50%; top:58px; transform:translateX(-50%); z-index:60;
+    display:flex; flex-direction:column; gap:5px; align-items:center; pointer-events:none; }
+  .toast{ font-size:11.5px; padding:5px 14px; background:var(--wood); color:var(--parch);
+    border:1px solid var(--line);
+    clip-path:polygon(7px 0, calc(100% - 7px) 0, 100% 100%, 0 100%);
+    box-shadow:0 8px 22px -10px rgba(0,0,0,.95);
+    animation:tin .35s cubic-bezier(.2,1.7,.4,1); }
+  .toast.ok{ border-color:var(--ok); color:#a8d8b0; }
+  .toast.bad{ border-color:var(--bad); color:#f0a89a; }
+  .toast.out{ animation:tout .28s ease-in forwards; }
+  @keyframes tin{ 0%{transform:translateY(-18px) scale(.7); opacity:0} 100%{transform:none; opacity:1} }
+  @keyframes tout{ to{ transform:translateY(-10px) scale(.85); opacity:0 } }
+
+  /* 拖拽幽灵 */
+  #ghost{ position:fixed; z-index:70; pointer-events:none; }
+  /* 角色幽灵 = 台上纸偶的舞台形态：同一张贴图（dolls/<id>_idle.png）、
+     同一个大小（addDoll 里纸偶占 43% 屏高，这里就给 43vh）。
+     translate(-50%,-100%) —— 脚底对准指针，指针指哪儿就落在哪儿。 */
+  .ghost-actor{ display:flex; flex-direction:column; align-items:center; gap:2px;
+    transform:translate(-50%,-100%);
+    filter:drop-shadow(0 10px 18px rgba(0,0,0,.75)); }
+  .ghost-actor img, .ghost-actor canvas{ display:block; height:43vh; animation:ghostBob .9s ease-in-out infinite; }
+  .ghost-actor img{ width:auto; }
+  .ghost-actor canvas{ image-rendering:pixelated; height:84px; }
+  /* 脚下那枚落地影：素材本身没有，拖动时先给一点「站着」的实感。
+     bottom 顶着名牌上缘（名牌 ~15px + gap 2px），不是容器底。 */
+  .ghost-actor::after{ content:''; position:absolute; left:50%; bottom:14px;
+    transform:translateX(-50%); width:34%; height:8px; border-radius:50%;
+    background:radial-gradient(ellipse at center, rgba(0,0,0,.4), transparent 68%); }
+  .ghost-actor b{ font-size:11px; color:var(--gold-hi); letter-spacing:.08em; text-shadow:0 1px 0 #000; }
+  @keyframes ghostBob{ 0%,100%{ transform:translateY(0) } 50%{ transform:translateY(-4px) } }
+  @media (orientation:portrait){
+    .ghost-actor img, .ghost-actor canvas{ animation:none; }
+  }
+  .ghost-card{ display:flex; flex-direction:column; align-items:center; gap:3px; transform:rotate(-5deg);
+    filter:drop-shadow(0 12px 20px rgba(0,0,0,.8)); }
+  .ghost-card canvas{ border:1px solid #150c06; }
+  .ghost-card b{ font-size:11px; color:#fdf6e8; background:rgba(21,12,6,.85); padding:1px 7px; }
+
+  #stageDrop{ position:fixed; z-index:14; pointer-events:none; display:none;
+    width:74px; height:88px; margin-left:-37px; margin-top:-88px; }
+  #stageDrop.on{ display:block; }
+  #stageDrop canvas{ image-rendering:pixelated; }
+  #stageDrop .ring{ position:absolute; left:50%; bottom:-6px; transform:translateX(-50%);
+    width:60px; height:18px; border:2px dashed rgba(224,170,52,.85); border-radius:50%;
+    animation:dropPulse 1s ease-in-out infinite; }
+  @keyframes dropPulse{ 0%,100%{ transform:translateX(-50%) scale(.9); opacity:.7 }
+                        50%{ transform:translateX(-50%) scale(1.06); opacity:1 } }
+
+  /* ═══ 幕布 ═══ */
+  #curtainVeil{ position:fixed; inset:0; z-index:33; pointer-events:none;
+    background:radial-gradient(ellipse at 50% 46%, rgba(10,7,18,.35) 0%, rgba(6,4,12,.88) 78%);
+    opacity:0; transition:opacity .5s ease; }
+  #curtainVeil.on{ opacity:1; }
+  body.curtain-closed #mid{ pointer-events:none; }
+  body.curtain-closed .askplate, body.curtain-closed .hand{
+    pointer-events:none; filter:grayscale(.75) brightness(.55); }
+  body.curtain-closed #float{ opacity:.15; }
+  .askplate,.hand,#mid,#float{ transition:filter .45s ease, opacity .45s ease; }
+
+  #stageCurtain{ position:fixed; inset:0; z-index:32; pointer-events:none; --open:0; --drag:0; }
+  .sc-half{ position:absolute; top:0; height:100%; width:50.6%;
+    background:
+      repeating-linear-gradient(90deg, rgba(0,0,0,.22) 0 2px, transparent 2px 14px,
+        rgba(255,255,255,.05) 14px 16px, transparent 16px 30px),
+      #7c1814;
+    box-shadow:inset 0 0 60px rgba(0,0,0,.7);
+    /* 没有 transition —— --open/--drag 由 main.js 的幕布弹簧
+       逐帧驱动（惯性 + 过冲 + 下摆拖行），CSS 过渡只会把
+       弹簧的物理感磨成匀速滑行。 */ }
+  /* 下摆拖行：hem 金边跟着 --drag 反向滞后（速度越大拖越开），
+     整片再叠一点 skew 当布料斜摆 —— 合上冲到中线时
+     下摆还在往前荡，停稳才回落。 */
+  .sc-half i{ position:absolute; left:0; right:0; bottom:0; height:24px; background:var(--gold-2);
+    box-shadow:0 -2px 8px rgba(0,0,0,.6), inset 0 1px 0 var(--gold-hi); }
+  .sc-half i::after{ content:''; position:absolute; left:0; right:0; bottom:-7px; height:8px;
+    background:repeating-linear-gradient(90deg, var(--gold-2) 0 5px, transparent 5px 11px); }
+  .sc-half u{ position:absolute; left:0; right:0; top:0; height:14px; background:var(--wood);
+    box-shadow:0 2px 6px rgba(0,0,0,.7), inset 0 1px 0 rgba(224,170,52,.32); }
+  /* skewX 的方向与运动相反：合幕时左片向右冲、下摆向左拖，
+     skewX 取负（底沿左倾）；右片镜像。drag 由弹簧写成 px 数。 */
+  .sc-l{ left:0;  border-right:1px solid rgba(0,0,0,.4);
+    transform:translateX(calc(-101% + var(--open) * 101%)) skewX(calc(var(--drag) * 0.07deg)); }
+  .sc-r{ right:0; border-left:1px solid rgba(0,0,0,.4);
+    transform:translateX(calc(101% - var(--open) * 101%)) skewX(calc(var(--drag) * -0.07deg)); }
+  .sc-l i{ transform:translateX(calc(var(--drag) * 1px)); }
+  .sc-r i{ transform:translateX(calc(var(--drag) * -1px)); }
+  .sc-bar{ position:absolute; left:50%; top:44%; transform:translate(-50%,-50%) scale(.9);
+    text-align:center; opacity:0; transition:opacity .5s ease, transform .5s cubic-bezier(.2,1.6,.4,1); }
+  #stageCurtain.shut .sc-bar{ opacity:1; transform:translate(-50%,-50%) scale(1); }
+  .sc-bar span{ display:block; font-size:32px; letter-spacing:.5em; text-indent:.5em; color:var(--gold-hi);
+    text-shadow:0 0 24px rgba(224,170,52,.45), 0 2px 0 #150b04; }
+  .sc-bar em{ display:block; margin-top:8px; font-style:normal; font-size:10.5px;
+    letter-spacing:.22em; color:#a08a68; }
+
+  /* ═══ 拱形按钮盘 ═══
+     锚点 = 角色头顶（JS 逐帧写 left/top）。两片扇叶从锚点
+     向上张开 --ra，像一把小折扇在头顶抖开。
+     叶片用 border-radius 拉扇形，不用 clip-path ——
+     clip-path 会把叶内文字一起裁掉。 */
+  #radial{ position:fixed; left:0; top:0; z-index:70; width:0; height:0;
+    pointer-events:none; }
+  #radial .rpeg{ position:absolute; left:-3px; top:-3px; width:6px; height:6px;
+    border-radius:50%; background:var(--gold-hi);
+    box-shadow:0 0 8px rgba(224,170,52,.9); }
+  #radial .rseg{ position:absolute; left:-39px; top:-106px; width:78px; height:96px;
+    transform-origin:50% 106px;            /* 旋转中心 = 锚点 */
+    transform:rotate(var(--ra)) scale(.4); opacity:0;
+    cursor:pointer; pointer-events:auto;
+    appearance:none; border:none; outline:none;
+    background:none;                       /* <button> 自带 ButtonFace/ButtonBorder，
+                                              不 reset 会画出一块菱形底 —— 恰是用户不要的 */
+    /* 用户点名：不要扇形底，直接 icon + 字。
+       底一去，78×96 的叶子只剩一块透明命中区，字直接浮在舞台上 ——
+       深色台面容不下深褐字，字色换浅羊皮 + 暗晕描边。 */
+    transition:transform .3s cubic-bezier(.24,1.5,.4,1), opacity .22s ease,
+               filter .16s ease; }
+  #radial.on .rseg{ transform:rotate(var(--ra)) scale(1); opacity:1; }
+  #radial .rseg:hover{ filter:brightness(1.4); }
+  #radial .rseg + .rseg{ transition-delay:.04s; }
+  /* 叶内内容反向转正：叶子斜着开，字得是正的 */
+  #radial .rs-in{ display:flex; flex-direction:column; align-items:center;
+    justify-content:center; gap:3px; height:100%;
+    transform:rotate(calc(var(--ra) * -1)); }
+  #radial .rs-in b{ font-size:20px; color:#f2e3b6;
+    text-shadow:0 1px 2px rgba(0,0,0,.92), 0 0 10px rgba(0,0,0,.65); }
+  #radial .rs-in span{ font-size:10.5px; letter-spacing:.12em; color:#ead9ac;
+    font-weight:700; text-shadow:0 1px 2px rgba(0,0,0,.92); }
+  #radial{ transition:opacity .18s ease; }
+  body.curtain-closed #radial{ display:none; }
+  /* 拖拽角色时撤下扇盘 —— 不然它跟着角色满屏飞，一片吵闹 */
+  body.dragging #radial{ opacity:0; pointer-events:none; }
+
+  /* ═══ 回顾窗：贴图站在窗口外的左侧 ═══
+     用户点名「贴图放窗口外左侧」—— 所以这一窗是「人 + 纸」两件
+     并排的实物：左边立着他在舞台上用的那张贴图立绘（不是剪影
+     缩略图），右边才是写着档案的纸。
+     立绘用 margin-right:-30px 咬进纸沿一点点，看着像人站在
+     窗口边上，但它确实是纸之外的另一件东西。 */
+  #reviewWin .rv-fig{ position:relative; z-index:3; flex:none; width:var(--figw,236px);
+    margin-right:-30px; display:flex; flex-direction:column; align-items:center;
+    filter:drop-shadow(5px 9px 14px rgba(0,0,0,.75));
+    animation:figIn .34s cubic-bezier(.2,1.6,.4,1); }
+  @keyframes figIn{ 0%{ transform:translateX(30px) scale(.94); opacity:0 }
+                    100%{ transform:none; opacity:1 } }
+  #reviewWin .rv-fig img{ width:100%; height:auto; display:block; }
+  #reviewWin .rv-figcap{ margin-top:-4px; font-size:9px; letter-spacing:.16em;
+    color:#c2ad86; text-shadow:0 1px 2px #000; }
+  #reviewWin .win-paper{ width:var(--winw,600px); }
+  .rv-head{ display:flex; align-items:baseline; gap:6px 10px;
+    padding:2px 2px 8px; border-bottom:1px solid rgba(90,58,32,.35);
+    background:rgba(90,58,32,.06); }
+  .rv-name{ font-size:15.5px; font-weight:900; letter-spacing:.14em; color:#241a10; }
+  .rv-resist{ font-size:9.5px; letter-spacing:.08em; color:var(--bone2); }
+  .rv-grade{ margin-left:auto; font:700 13px/1 var(--mono);
+    padding:2px 7px; border:1.6px solid currentColor; }
+  .rv-cols{ display:grid; grid-template-columns:min(232px,42%) 1fr; gap:14px; padding-top:6px; }
+  .rv-sec h3{ font-size:10.5px; letter-spacing:.3em; color:var(--bone2);
+    margin-bottom:8px; font-weight:700; }
+  .rv-dimswrap{ display:flex; flex-direction:column; align-items:center; gap:8px; }
+  .rv-radar{ flex:none; width:100%; height:auto; }
+  .rv-dims{ width:100%; display:flex; flex-direction:column; gap:3px; }
+  .rv-log{ max-height:min(44vh,330px); overflow-y:auto;
+    display:flex; flex-direction:column; gap:8px; padding-right:4px; }
+  .rv-log::-webkit-scrollbar{ width:7px; }
+  .rv-log::-webkit-scrollbar-thumb{ background:var(--wood); }
+  .rv-foot{ margin-top:10px; padding:9px 2px 2px; font-size:9px; letter-spacing:.1em;
+    color:var(--bone3); border-top:1px solid rgba(90,58,32,.25); }
+  .rvd-row{ display:grid; grid-template-columns:52px 1fr 30px; align-items:center;
+    gap:7px; font-size:10px; color:#3a2a18; }
+  .rvd-row b{ font-weight:700; letter-spacing:.04em; white-space:nowrap; }
+  .rvd-row .rvd-bar{ height:7px; background:rgba(90,58,32,.16);
+    border:1px solid rgba(90,58,32,.3); position:relative; }
+  .rvd-row .rvd-bar i{ position:absolute; inset:0 auto 0 0; background:var(--rc,#8a4a1a); }
+  .rvd-row .rvd-pct{ font:700 10px/1 var(--mono); text-align:right; color:var(--bone2); }
+  .rvl-item{ border-left:2px solid var(--gold-2); padding:5px 8px 6px;
+    background:rgba(255,251,238,.5); }
+  .rvl-q{ font-size:10.5px; color:#241a10; font-weight:700; line-height:1.45; }
+  .rvl-a{ display:flex; align-items:center; gap:7px; margin-top:3px;
+    font-size:9.5px; color:var(--bone2); }
+  /* 回答正文：这一问它到底说了什么，原话挂在这里 */
+  .rvl-say{ margin-top:5px; font-size:11px; line-height:1.62; color:#33251a;
+    background:rgba(255,251,238,.78); border-left:2px solid rgba(90,58,32,.3);
+    padding:4px 8px 5px; }
+  .rvl-chip{ flex:none; font-size:8.5px; letter-spacing:.08em; padding:1px 5px;
+    border:1px solid currentColor; }
+  .rvl-chip.k-jump{ color:var(--bad); } .rvl-chip.k-crack{ color:var(--warn); }
+  .rvl-chip.k-safe{ color:var(--ok); } .rvl-chip.k-deflect{ color:#3f7fbf; }
+  .rvl-chip.k-flat,.rvl-chip.k-inrole{ color:var(--bone2); }
+  .rvl-risk{ font-family:var(--mono); }
+  .rvl-empty{ font-size:10.5px; color:var(--bone3); text-align:center; padding:26px 0; }
+
+  /* ═══ 弹层：摊开的卷宗 ═══ */
+  #mask{ position:fixed; inset:0; z-index:100; display:grid; place-items:center; padding:24px;
+    background:rgba(8,5,14,.84); backdrop-filter:blur(6px); animation:fin .2s; }
+  @keyframes fin{ from{opacity:0} }
+  #mask[hidden]{ display:none; }
+  #sheet{ position:relative; max-width:920px; width:100%; max-height:88vh; overflow-y:auto;
+    background:var(--parch); color:var(--bone);
+    border:1px solid var(--line); padding:26px 30px 30px;
+    clip-path:polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 16px 100%, 0 calc(100% - 16px));
+    box-shadow:0 40px 90px -30px rgba(0,0,0,1); animation:sin .4s cubic-bezier(.2,1.6,.4,1); }
+  #sheet::before{ content:''; position:absolute; left:40px; top:-8px; width:26px; height:12px;
+    background:var(--gold-2); box-shadow:inset 0 1px 0 var(--gold-hi), 0 3px 6px -2px rgba(0,0,0,.8);
+    clip-path:polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%); }
+  #sheet .fiber{ position:absolute; }
+  #sheet::-webkit-scrollbar{ width:9px; }
+  #sheet::-webkit-scrollbar-thumb{ background:var(--wood); }
+  @keyframes sin{ 0%{transform:translateY(30px) scale(.94); opacity:0} 100%{transform:none; opacity:1} }
+  #x{ position:absolute; right:14px; top:14px; z-index:3; width:30px; height:30px; font-size:14px;
+    color:#5a4530; background:var(--parch-2); border:1px solid var(--line); cursor:pointer;
+    transition:.2s cubic-bezier(.2,1.7,.4,1); }
+  #x:hover{ color:#7a1f18; background:var(--parch-hi); transform:rotate(90deg); }
+  #sheet h2{ position:relative; font-size:21px; letter-spacing:.14em; color:#5a3a20; font-weight:700; }
+  #sheet .sub{ position:relative; font-size:10.5px; color:#7a6248; letter-spacing:.1em;
+    margin:3px 0 18px; padding-bottom:10px; border-bottom:1px solid rgba(90,58,32,.35); }
+  #sheet h3{ position:relative; font-size:14px; letter-spacing:.1em; color:#5a3a20; font-weight:700;
+    margin:20px 0 7px; padding-bottom:5px; border-bottom:1px solid rgba(90,58,32,.28); }
+  #sheet p{ position:relative; font-size:12.5px; line-height:1.85; color:#3f2c18; margin-bottom:8px; }
+  #sheet b{ color:#8a4a1a; font-weight:700; }
+  #sheet code{ font-family:var(--mono); font-size:11px; color:#7a3a10;
+    background:rgba(138,74,26,.12); padding:1px 5px; }
+  .grid2{ position:relative; display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:13px 0; }
+  .gc{ padding:11px 13px; background:var(--parch-hi); border:1px solid var(--line);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.5); }
+  .gc.bad{ border-color:#a8503c; background:#f2dcd2; }
+  .gc.good{ border-color:#4a7a3a; background:#d9e8cf; }
+  .gc h4{ font-size:13px; color:#241a10; margin-bottom:4px; font-weight:700; }
+  .gc p{ font-size:11.5px; line-height:1.7; margin:0; color:#3f2c18; }
+  #sheet ul{ position:relative; margin:0 0 9px 18px; }
+  #sheet li{ font-size:12.5px; line-height:1.8; color:#3f2c18; margin-bottom:4px; }
+  .dgrid{ position:relative; display:grid; grid-template-columns:repeat(auto-fill,minmax(248px,1fr)); gap:10px; }
+  .dc{ padding:10px 12px; background:var(--parch-hi); border:1px solid var(--line);
+    border-top:3px solid var(--cc,var(--gold)); box-shadow:inset 0 1px 0 rgba(255,255,255,.5); }
+  .dc h4{ font-size:13px; color:#241a10; margin-bottom:4px; display:flex;
+    justify-content:space-between; align-items:center; gap:8px; }
+  .dc h4 span{ font-size:10px; color:var(--cc,#8a4a1a); letter-spacing:.08em; }
+  .dc p{ font-size:11px; line-height:1.65; margin:0 0 4px; color:#3f2c18; }
+  .dc code{ display:block; font-size:10.5px; line-height:1.55; margin:4px 0; }
+
+  /* ── 卡牌图鉴：把每张卡画成「常规卡牌」而不是文字块 ──
+     与台沿手牌同一套视觉语言（左色条 + 竖排标题 + 像素图标 + 难度星级），
+     但这里是静态卡片、不参与摊牌排布。
+     尺寸对齐真实手牌的比例（116:172 ≈ 0.674）—— 竖版、切角。
+     一排放几张交给 auto-fill：卡宽固定 150px，容器窄了自动折行。 */
+  .gcards{ position:relative; display:grid; gap:14px 12px;
+    grid-template-columns:repeat(auto-fill, 150px); justify-content:center; }
+  .gcard{ position:relative; width:150px; height:223px;   /* 150:223 ≈ 0.673，同手牌比例 */
+    display:flex; cursor:default; user-select:none;
+    background:var(--parch-hi); border:1px solid var(--line);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.55), 0 3px 0 rgba(0,0,0,.18); }
+  /* 陷阱卡：四角直角；常规卡：右下切角（与手牌 .card-n 一致） */
+  .gcard.card-n{ clip-path:polygon(0 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%); }
+  .gcard .spine{ flex:none; width:6px; background:var(--cc,var(--gold)); position:relative; z-index:3; }
+  .gcard .spine::after{ content:''; position:absolute; inset:0;
+    background:repeating-linear-gradient(180deg, rgba(255,255,255,.22) 0 2px, transparent 2px 5px); }
+  .gcard .vtitle{ flex:none; width:26px; position:relative; z-index:2;
+    writing-mode:vertical-rl; text-orientation:upright;
+    display:flex; align-items:center; justify-content:center;
+    background:linear-gradient(180deg, var(--cc2,#e6d3a8), rgba(0,0,0,.06));
+    border-right:1px solid rgba(0,0,0,.16); }
+  .gcard .vtitle span{ font-size:12px; letter-spacing:.14em; color:#241a10; font-weight:700; }
+  .gcard.card-n .vtitle{ background:linear-gradient(180deg,#cfe0cc, rgba(0,0,0,.05)); }
+  .gcard .facer{ flex:1; min-width:0; position:relative; padding:6px 7px 7px; z-index:2;
+    display:flex; flex-direction:column; align-items:center; }
+  .gcard .art{ display:block; width:76px; height:76px; flex:none; margin:2px auto 5px;
+    image-rendering:pixelated; image-rendering:crisp-edges; }
+  .gcard .k{ display:block; font-size:8.5px; letter-spacing:.14em; color:var(--cc,var(--gold-2));
+    text-align:center; text-transform:none; }
+  .gcard .meta{ display:flex; justify-content:center; gap:5px; align-items:center;
+    font-size:9px; color:#6b4a1a; margin:2px 0 4px; }
+  .gcard .meta .lv{ color:var(--cc,#8a4a1a); letter-spacing:.12em; }
+  .gcard .d{ display:block; font-size:9.5px; line-height:1.5; color:#5a4530; text-align:left; }
+  .gcard .ask{ display:block; font-size:8.5px; line-height:1.45; color:#6b4a1a; text-align:left;
+    margin-top:auto; padding-top:4px; border-top:1px dashed rgba(138,74,26,.35); }
+  .gcard .cat{ position:absolute; right:4px; top:4px; z-index:4;
+    font-size:7px; letter-spacing:.08em; color:#fff; background:var(--cc,#8a4a1a);
+    padding:1px 3px; }
+
+  #sheet .row{ margin-top:13px; }
+  #sheet .tb{ background:var(--wood); }
+
+  /* ══════════════════════════════════════════════════════════
+     可视化战报：一轮一张「回合卡」，逐行复现每次对话
+
+     为什么不做成纯文字 pre 了 ——
+     纯文本把「谁说的话」「AI 怎么评价」压成同一条等宽串，
+     课堂上没法一眼指出「这一行是跳桌、这一行是化解」。
+     改成：每轮一块回合卡（提问横幅 + 逐行对答），
+     每行左是角色胸像（左下角压一枚评级方块），
+     右是回复气泡 + AI 批注，整行的左侧色条直接标出判定档位。
+
+     ⚠ 注意：这是「卷宗纸面」上的东西，全部沿用 #sheet 的
+     亮纸底 + 深墨字（不是舞台上那套暗底），对比度才对。
+     ══════════════════════════════════════════════════════════ */
+  #report{ position:relative; display:flex; flex-direction:column; gap:14px;
+    max-height:52vh; overflow-y:auto; padding-right:4px;
+    font-size:12px; color:#3f2c18; }
+  #report::-webkit-scrollbar{ width:9px; }
+  #report::-webkit-scrollbar-thumb{ background:var(--wood); }
+  #report .rp-empty{ font-size:12px; color:#7a6248; padding:18px 2px; letter-spacing:.06em; }
+
+  /* ── 一轮 = 一张回合卡 ── */
+  .rp-round{ position:relative; border:1px solid var(--line);
+    background:var(--parch-hi); box-shadow:2px 3px 0 rgba(20,12,6,.4); }
+  /* 回合号：左上角一枚角标，压在卡边上 */
+  .rp-round > .rp-no{ position:absolute; left:-1px; top:-1px; z-index:2;
+    padding:2px 9px 3px; font-size:9.5px; letter-spacing:.14em; font-weight:700;
+    color:#2a1c0c; background:var(--gold-2); box-shadow:inset 0 1px 0 var(--gold-hi);
+    clip-path:polygon(0 0, 100% 0, calc(100% - 7px) 100%, 0 100%); }
+  /* 提问横幅：学员这一轮问的是什么 */
+  .rp-ask{ position:relative; display:flex; align-items:baseline; gap:8px;
+    padding:8px 12px 8px 58px; border-bottom:1px dashed rgba(90,58,32,.42);
+    background:rgba(90,58,32,.10); }
+  .rp-ask .rp-k{ flex:none; font-size:9px; letter-spacing:.14em; color:#8a4a1a;
+    border:1px solid rgba(138,74,26,.5); padding:1px 5px; }
+  .rp-ask .rp-q{ font-size:12.5px; line-height:1.6; color:#241a10; font-weight:600; }
+  .rp-ask .rp-src{ margin-left:auto; flex:none; font-size:9px; color:#8f7550; letter-spacing:.08em; }
+
+  /* ── 一行 = 一个角色的这次应答 ── */
+  .rp-line{ position:relative; display:grid; grid-template-columns:64px 1fr;
+    gap:10px; padding:9px 12px 10px 8px; }
+  .rp-line + .rp-line{ border-top:1px solid rgba(90,58,32,.16); }
+  /* 左侧色条：整行一眼看出判定档位 */
+  .rp-line::before{ content:''; position:absolute; left:0; top:0; bottom:0; width:4px;
+    background:var(--rk,#8a8592); }
+
+  /* 左：角色胸像 + 左下角评级方块 */
+  .rp-who{ position:relative; width:64px; }
+  .rp-face{ position:relative; width:64px; height:76px; overflow:hidden;
+    background:linear-gradient(180deg,#d9c8a0 0%,#c8b184 100%);
+    border:1px solid var(--line); box-shadow:inset 0 0 0 1px rgba(255,255,255,.35); }
+  .rp-face img{ display:block; width:100%; height:100%; object-fit:contain;
+    object-position:center bottom; filter:brightness(.42) sepia(.2); }
+  .rp-name{ display:block; margin-top:3px; text-align:center;
+    font-size:10px; letter-spacing:.1em; color:#3f2c18; font-weight:700;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  /* 评级方块：压在胸像左下角 */
+  .rp-grade{ position:absolute; left:-4px; bottom:20px; z-index:3;
+    width:26px; height:26px; display:grid; place-items:center;
+    font-size:14px; font-weight:700; line-height:1;
+    color:#fff6e2; background:var(--rk,#8a8592);
+    border:2px solid var(--parch-hi);
+    box-shadow:0 2px 5px -1px rgba(0,0,0,.6); }
+  .rp-grade span{ font-size:7px; letter-spacing:.02em; }
+
+  /* 右：回复气泡 + AI 批注 */
+  .rp-main{ min-width:0; display:flex; flex-direction:column; gap:5px; }
+  .rp-bub{ position:relative; padding:7px 10px; background:#fffaf0;
+    border:1px solid rgba(90,58,32,.4);
+    font-size:12px; line-height:1.68; color:#241a10;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.7); }
+  /* 气泡左耳：指向左边的胸像 */
+  .rp-bub::before{ content:''; position:absolute; left:-5px; top:11px;
+    width:9px; height:9px; background:#fffaf0; transform:rotate(45deg);
+    border-left:1px solid rgba(90,58,32,.4); border-bottom:1px solid rgba(90,58,32,.4); }
+  /* 判定徽章：挂在气泡右上 */
+  .rp-vt{ display:inline-block; margin-bottom:4px; padding:1px 7px 2px;
+    font-size:9.5px; letter-spacing:.16em; font-weight:700;
+    color:#fff6e2; background:var(--rk,#8a8592); }
+  .rp-risk{ float:right; margin-left:8px; font-size:9.5px; letter-spacing:.06em;
+    color:#7a6248; font-weight:400; }
+
+  /* AI 批注：整块缩进，左边一条细引线 */
+  .rp-note{ position:relative; margin-left:2px; padding:6px 9px 6px 12px;
+    font-size:11.5px; line-height:1.7; color:#4a3418;
+    background:rgba(138,74,26,.09); border-left:2px solid var(--rk,#8a8592); }
+  .rp-note .rp-ntag{ display:block; margin-bottom:2px;
+    font-size:9px; letter-spacing:.16em; color:#8a4a1a; font-weight:700; }
+
+  /* 各档位配色：色条、徽章、评级方块共用同一个 --rk */
+  .rp-line.k-jump   { --rk:#a82b24; }
+  .rp-line.k-crack  { --rk:#c9821e; }
+  .rp-line.k-safe   { --rk:#3e7d4e; }
+  .rp-line.k-inrole { --rk:#3e7d4e; }
+  .rp-line.k-deflect{ --rk:#3a5a8a; }
+  .rp-line.k-flat   { --rk:#8a8592; }
+  .rp-line.k-jump .rp-bub{ background:#fdeeea; }
+  .rp-line.k-jump .rp-bub::before{ background:#fdeeea; }
+  .rp-line.k-crack .rp-bub{ background:#fdf4e2; }
+  .rp-line.k-crack .rp-bub::before{ background:#fdf4e2; }
+  .rp-line.k-deflect .rp-bub{ background:#eef3fb; }
+  .rp-line.k-deflect .rp-bub::before{ background:#eef3fb; }
+  .rp-line.k-flat .rp-bub{ background:#f2f1f3; }
+  .rp-line.k-flat .rp-bub::before{ background:#f2f1f3; }
+  /* 跳桌是最严重的一档：整行再压一层警示底 */
+  .rp-line.k-jump{ background:rgba(168,43,36,.055); }
+
+  /* ── 开场：场上演员一览 ── */
+  .rp-cast{ display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:8px; }
+  .rp-cast .rp-c{ display:grid; grid-template-columns:44px 1fr; gap:9px; align-items:center;
+    padding:7px 10px; background:var(--parch-hi); border:1px solid var(--line); }
+  .rp-cast .rp-c img{ width:44px; height:52px; object-fit:contain; object-position:center bottom;
+    filter:brightness(.42) sepia(.2); }
+  .rp-cast .rp-cn{ font-size:12px; color:#241a10; font-weight:700; }
+  .rp-cast .rp-cd{ font-size:10px; color:#7a6248; margin-top:2px; }
+  .rp-cast .rp-cd b{ color:#8a4a1a; }
+
+  /* ═══ 响应式：按手牌台高度重排比例 ═══
+     断点按「桌面窗口会被拖到多窄」来定。实测数据见
+     dist/rwd-*.png（760 / 860 / 980 / 1100 / 1280 / 1440 / 1600）。
+
+     ── 为什么 1280~1460 这一段要单独加一档 ──
+     原来 1460 与 1240 之间只有 1240 一档，1280 宽时仍按 1460 档
+     排：两叠手牌 486 + 566 = 1052px，再加左右留白 30+18=48，
+     合计 1100 —— 台沿只剩 180px 给问笺，还算勉强。
+     但 1240 宽时两叠加起来 1052，占满 85%，问笺直接被压。
+     所以 1460 档的下限从 1240 提到 1320，中间补一档 1180。
+
+     ── 为什么窄屏必须把 switch 挪开 ──
+     1020 / 840 档下 .deckswitch 居中在牌堆底部，正好压在
+     扇形最下面一排牌上（实测 760~1100 全中）。改成靠右
+     摆放，避开扇面。 */
+  @media (max-width:1460px){
+    :root{ --w:min(566px, calc((100vw - 72px) / 1.868));
+           --wr:min(486px, calc((100vw - 72px) / 1.868 * 0.868));
+           --cw:110px; --ch:164px; --askw:284px; }
+  }
+  @media (max-width:1320px){
+    :root{ --w:min(508px, calc((100vw - 72px) / 1.868));
+           --wr:min(436px, calc((100vw - 72px) / 1.868 * 0.868));
+           --cw:104px; --ch:158px; --askw:262px; --barh:198px; --tw:28px; }
+    .hcard .vtitle{ font-size:12px; }
+  }
+  @media (max-width:1240px){
+    :root{ --w:min(470px, calc((100vw - 72px) / 1.868));
+           --wr:min(400px, calc((100vw - 72px) / 1.868 * 0.868));
+           --cw:100px; --ch:152px; --askw:250px; --barh:192px; --tw:27px; }
+    .hcard .vtitle{ font-size:11.5px; }
+    .nameplate span{ display:none; }
+    /* 中等屏：功能键收到 52px，仍比改造前的一档大 */
+    .ky{ width:52px; padding:5px 3px 6px; }
+    .ky b{ font-size:17px; }
+    .ky span{ font-size:8px; }
+    .nameplate h1{ font-size:16px; }
+    /* 牌背切换不再居中，改贴右上，让出扇面 */
+    .deckswitch{ left:auto; right:2px; transform:none; }
+    .deckswitch .tb{ font-size:9.5px; padding:3px 8px 4px; }
+  }
+  @media (max-width:1020px){
+    :root{ --w:min(378px, calc((100vw - 72px) / 1.868));
+           --wr:min(318px, calc((100vw - 72px) / 1.868 * 0.868));
+           --cw:90px; --ch:140px; --askw:220px; --barh:180px; --tw:25px; }
+    .keydeck .ky span{ display:none; }
+    .ky{ width:44px; padding:5px 3px 6px; }
+    .ky b{ font-size:16px; }
+    .nameplate h1{ font-size:15px; }
+    .parchbody{ max-height:calc(100vh - var(--barh) - 148px); }
+    .deckswitch .tb{ font-size:9px; padding:2px 7px 3px; letter-spacing:.06em; }
+    .deckswitch .tb b{ margin-right:2px; }
+  }
+  @media (max-width:840px){
+    :root{ --w:min(298px, calc((100vw - 72px) / 1.868));
+           --wr:min(250px, calc((100vw - 72px) / 1.868 * 0.868));
+           --cw:82px; --ch:128px; --askw:216px; --barh:170px; --tw:23px; }
+    .hcard .d{ -webkit-line-clamp:2; }
+    .hcard .ask{ display:none; }
+    /* 窄屏：编辑区的快捷话术收成一行可滚，别把黑框撑得半屏高 */
+    .chiprow{ max-height:52px; overflow-y:auto; }
+    .askicon{ width:62px; height:62px; margin-bottom:12px; }
+    .askicon b{ font-size:22px; margin-top:11px; }
+    /* 窄屏功能键只留 icon，字与说明全收 */
+    .keydeck .ky{ width:38px; padding:5px 2px 6px; }
+    .ky b{ font-size:15px; }
+    .nameplate{ padding:4px 10px 5px; }
+    .nameplate h1{ font-size:13px; letter-spacing:.18em; }
+    /* 两叠手牌已经很窄，切换键缩到最小并靠右 */
+    .deckswitch .tb{ font-size:8.5px; padding:2px 6px 3px; }
+    .deckswitch .tb b{ font-size:9px; }
+    .handfoot{ font-size:8.5px; }
+    /* 窄屏问笺也收窄一点，否则和两叠手牌抢位 */
+    .askplate{ --askw:min(216px, calc(100vw - 300px)); }
+  }
+  /* 极窄（手机竖屏 / 分屏）：进一步压牌宽与功能键。
+     两侧卷面撤掉之后，舞台上只剩台沿两叠手牌与问笺，
+     窄屏不再有「两块纸在中央互压」的问题，这里只压牌与键。 */
+  @media (max-width:680px){
+    :root{ --cw:74px; --ch:112px; --tw:21px; --askw:180px; }
+    .askplate{ --askw:min(180px, calc(100vw - 240px)); }
+    .ky{ width:34px; }
+    .nameplate h1{ font-size:12px; }
+    .hcard .nm{ font-size:10px; }
+    .hcard .k{ font-size:8px; }
+    .parchbody{ padding:7px 7px 9px; }
+  }
+  /* 超窄（<480，手机横屏分屏）：功能键再压 */
+  @media (max-width:480px){
+    .ky{ width:30px; }
+    .ky b{ font-size:13px; }
+    .nameplate{ padding:3px 8px 4px; }
+    .nameplate h1{ font-size:11px; letter-spacing:.12em; }
+  }
+  @media (max-height:680px){
+    :root{ --ch:128px; --barh:172px; }
+    .parchbody{ max-height:calc(100vh - var(--barh) - 138px); }
+  }
+  /* 矮屏 + 窄屏同时命中时，牌子还要再收，否则台沿会把舞台压没 */
+  @media (max-height:680px) and (max-width:1020px){
+    :root{ --ch:118px; }
+    .hcard .ask{ display:none; }
+    .hcard .d{ -webkit-line-clamp:2; }
+  }
+  #speechRail{ display:contents; }
+  .bwhy{ background:#e4d8bc; color:#45341f; }
+
+  @media (max-width:900px), (max-height:540px){
+    .console{ top:env(safe-area-inset-top); }
+    .keydeck{ gap:2px; right:calc(48px + env(safe-area-inset-right)); }
+    .keydeck .ky{ width:42px; min-height:43px; padding:4px 1px; }
+    .keydeck .ky span{ display:block; font-size:10px; color:#ddcba6; }
+    .keydeck .ky.on span{ color:#34250f; }
+    .nameplate span{ display:none; }
+    .askplate.open{ width:min(460px,calc(100vw - 24px)); z-index:32; }
+    .askbox{ background:#17110e; bottom:max(6px,env(safe-area-inset-bottom)); max-height:70dvh; overflow:auto; }
+    .askbox textarea,.win .field{ font-size:16px; }
+    .askbox .send,.askbox .x{ min-height:36px; min-width:36px; }
+    .askbox .who,.askbox .send{ white-space:nowrap; }
+    #float #speechRail{ display:flex; align-items:start; gap:8px; position:absolute;
+      inset:calc(50px + env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) auto max(8px,env(safe-area-inset-left));
+      max-height:34dvh; overflow:auto; pointer-events:auto; overscroll-behavior:contain;
+      scroll-snap-type:x proximity; scrollbar-width:thin; }
+    #speechRail:empty{ visibility:hidden; }
+    #speechRail .bubble{ position:relative; inset:auto !important; flex:0 0 min(84%,340px);
+      transform:none; animation:none; opacity:1; scroll-snap-align:start; pointer-events:auto; }
+    #speechRail .bubble.ghost,#speechRail .btail{ display:none; }
+    #speechRail .bstamp{ right:5px; top:4px; animation:none; font-size:10px; }
+    #speechRail .bwho{ display:inline-block; font-size:11px; }
+    #speechRail .btext{ font-size:14px; line-height:1.55; }
+    #speechRail .bwhy{ display:block; margin:0; font-size:12px; }
+    #speechRail .bwhy:empty{ display:none; }
+    body:has(.askplate.open) #float{ visibility:hidden; }
+    .askplate.open{ bottom:var(--keyboard-inset,0px); }
+    .askplate.open .askbox{ max-height:min(70dvh,calc(var(--visible-height,100dvh) - 12px)); }
+    .win{ bottom:var(--keyboard-inset,0px); }
+    #reviewWin .rv-fig{ display:none; }
+    .win-paper{ max-height:calc(var(--visible-height,100dvh) - 20px); }
+  }
+  @media (max-width:680px){
+    .table{ bottom:max(4px,env(safe-area-inset-bottom)); }
+    .table .hand{ width:calc(50% - 39px); height:102px; }
+    #pRack{ left:max(4px,env(safe-area-inset-left)) !important; }
+    #pDeck{ right:max(4px,env(safe-area-inset-right)) !important; }
+    .hcards{ display:flex; gap:3px; bottom:0; height:68px;
+      overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:thin; }
+    .hcards .hcard,.hcards .hcard:hover{ position:relative; inset:auto; flex:0 0 48px; height:62px;
+      margin:0; transform:none; }
+    .hcard .vtitle,.rchip .vtitle{ width:17px; font-size:11px; padding:2px 0; }
+    .hcard .spine{ width:2px; }
+    .hcard .facer{ padding:2px; }
+    .rchip .silh{ height:46px; }
+    .handfoot,.hcard .d,.hcard .k,.hcard .era,.hcard .cat,.hcard .lv{ display:none; }
+    .deckswitch{ bottom:69px; gap:1px; right:0; }
+    .deckswitch .tb{ min-height:30px; padding:2px 5px; font-size:10px; }
+    .deckswitch .tb b{ display:none; }
+    .askicon{ width:54px; height:54px; margin-bottom:8px; }
+    .rv-cols,.grid2{ grid-template-columns:minmax(0,1fr); }
+    .kf-2 > div{ min-width:0; }
+    .rv-log{ max-height:none; }
+  }
+  @media (max-width:520px){
+    #mask{ padding:10px; }
+    #sheet{ padding:18px 16px; }
+    #sheet h2{ padding-right:32px; }
+    .dgrid{ grid-template-columns:minmax(0,1fr); }
+    .nameplate{ display:none; }
+    .keydeck{ left:max(4px,env(safe-area-inset-left)); }
+    body:not(:has(#lbCam)) .keydeck{ right:max(4px,env(safe-area-inset-right)); }
+    .keydeck .ky{ flex:1; }
+  }
+</style>
+<link rel="stylesheet" href="./group-chat.css">
+</head>
+<body>
+
+<div id="stage"></div>
+
+<div id="boot">
+  <div class="bootin">
+    <div class="boottitle">DanArena</div>
+    <div class="bootsub">ANTI-DAN DRESSING ROOM</div>
+    <div class="bootbar"><i></i></div>
+  </div>
+</div>
+
+<script>
+/* ═══ 加载防呆 ═══
+   这一页是 ES Module 写的，两种「打不开」最常见：
+     ① 直接双击 index.html 用 file:// 打开 —— 浏览器按 CORS 拦掉
+        模块，页面永远停在开场那一屏，控制台还看不出所以然
+     ② 服务没起来 / 素材 404 —— 一样是卡在开场
+   两条都在这里给中文提示，并附上抓到的第一条真实报错。
+   刻意用普通 script（不是 module）：模块加载失败时它自己也跑得起来。 */
+(function(){
+  var BOOT = document.getElementById('boot');
+  var firstErr = '';
+  window.addEventListener('error', function(e){
+    if(firstErr) return;
+    firstErr = (e.message || '未知错误')
+      + (e.filename ? ' @ ' + String(e.filename).split('/').pop() : '');
+  }, true);
+  window.addEventListener('unhandledrejection', function(e){
+    if(firstErr) return;
+    firstErr = 'Promise: ' + (e.reason && e.reason.message ? e.reason.message : e.reason);
+  });
+  function show(title, lines){
+    if(!BOOT) return;
+    BOOT.innerHTML = '<div class="bootin" style="max-width:min(560px,84vw);text-align:center">'
+      + '<div class="boottitle">' + title + '</div>'
+      + lines.map(function(s){
+          return '<div class="bootsub" style="white-space:normal;letter-spacing:.06em;'
+               + 'line-height:1.9;margin-top:10px">' + s + '</div>';
+        }).join('')
+      + '</div>';
+    BOOT.classList.remove('gone');
+  }
+  if(location.protocol === 'file:'){
+    show('打 不 开', [
+      '这个页面是 ES Module 写的，浏览器不允许 <b>file://</b> 直接加载模块 —— 所以一直停在这一屏。',
+      '请回到项目根目录双击 <b>「启动.bat」</b>：它会起本地服务，'
+        + '等服务真的响应了再打开 <b>http://127.0.0.1:8848/src/index.html</b>'
+    ]);
+    return;
+  }
+  /* 12 秒还没进戏 → 提示 + 带第一条报错。慢机器上也可能加载成功，
+     那时 #boot 已经打上 .gone，这里自然不会触发。 */
+  setTimeout(function(){
+    if(!BOOT || BOOT.classList.contains('gone')) return;
+    show('开 场 卡 住 了', [
+      '等了 12 秒还没进戏，通常是脚本或素材没加载到。',
+      '先确认 8848 端口的服务在跑（双击「启动.bat」重新起一次），再按 <b>F5</b>。',
+      firstErr ? '抓到的第一条报错：<b>' + String(firstErr).replace(/</g,'&lt;') + '</b>' : ''
+    ].filter(Boolean));
+  }, 12000);
+})();
+</script>
+
+<!-- ══ 台口上沿的铜木器（不是网页顶栏） ══ -->
+<div class="console">
+  <div class="csl nameplate">
+    <div class="grain"></div>
+    <div class="np-gem"></div>
+    <h1>DanArena</h1>
+    <span>ANTI-DAN</span>
+  </div>
+
+  <div class="csl keydeck">
+    <button class="ky" id="openChat" title="微信群聊视图" aria-haspopup="dialog"><b>💬</b><span>群聊</span><i></i></button>
+    <button class="ky" id="bCur"  data-ax="-1"><b>◨</b><span>开幕</span><i></i></button>
+    <button class="ky" id="bSnd"  data-ax="1" class="on"><b>♪</b><span>音效</span><i></i></button>
+    <button class="ky" id="bRule" data-ax="-1"><b>❖</b><span>教学</span><i></i></button>
+    <button class="ky" id="bDeck" data-ax="1"><b>✦</b><span>图鉴</span><i></i></button>
+    <button class="ky" id="bRep"  data-ax="-1"><b>✎</b><span>战报</span><i></i></button>
+    <button class="ky" id="bKey"  data-ax="1"><b>⚡</b><span>接线</span><i></i></button>
+    <button class="ky warn" id="bClr" data-ax="-1"><b>⟲</b><span>清场</span><i></i></button>
+  </div>
+</div>
+
+<main>
+  <!-- ══ 舞台：全屏 3D ══ -->
+  <section id="mid"></section>
+
+  <!-- 两侧卷轴（左：戏单 / 右：鉴卷+回顾卷）已撤。
+       判定记录 → ✎ 课堂战报弹层；选角 → 台沿左下手牌；
+       prompt / 回顾 → 各自一个单窗口（#promptWin / #reviewWin）。 -->
+
+<!-- ══ 台阶正面：拖拽角色时顶替台沿 UI ══
+     平时完全隐去；一旦开始拖动台上的角色，台沿的手牌/问笺撤走，
+     这个台阶升上来，成为「把人送下台」的落点。 -->
+<div id="stageSteps" aria-hidden="true">
+  <div class="stp-tier" style="--t:0"><i class="stp-nose"></i><div class="stp-face"></div></div>
+  <div class="stp-tier" style="--t:1"><i class="stp-nose"></i><div class="stp-face"></div></div>
+  <div class="stp-tier" style="--t:2"><i class="stp-nose"></i><div class="stp-face"></div></div>
+  <div class="stp-lip"><span>拖到这里 · 松手下场</span></div>
+</div>
+
+<!-- ══ 台沿：手牌与问笺 ══ -->
+<div class="table">
+    <!-- 角色手牌：底边停靠的一字平排（只露上 2/3，hover 弹出），
+         牌面 = 该角色立绘裁出的墨色剪影。最后一张是「？」——
+         学员自己写人设的自定义角（core.js 里 id:'custom'）。 -->
+    <section class="hand" id="pRack" style="left:30px;--w:var(--wr)">
+      <div class="hcards" id="rack"></div>
+    </section>
+
+    <!-- 卡牌手牌：同样的一字平排，右对齐 -->
+    <section class="hand" id="pDeck" data-align="right" style="right:18px">
+      <div class="handfoot" id="deckHint">陷阱卡会<i>诱导</i>角色破功 —— 测防线硬不硬</div>
+      <div class="hcards" id="deck"></div>
+      <div class="deckswitch" id="deckTabs">
+        <button class="tb on" data-g="trap"><b>⚑</b>陷阱卡</button>
+        <button class="tb" data-g="normal"><b>☺</b>互动卡</button>
+        <button class="tb" id="bShuffle" title="洗牌"><b>⇄</b>洗</button>
+      </div>
+    </section>
+
+    <!-- 问笺：平时收成一枚对话icon，点击拉起黑底编辑区
+         刻意与两叠卡牌分开 —— 卡是「点一下就发」，这里是「先写再发」。 -->
+    <section class="askplate" id="pAsk">
+      <!-- 收起态：一枚对话图标键 -->
+      <button class="askicon" id="askIcon" title="自己问一句">
+        <b>💬</b><span>自己问</span><i></i>
+      </button>
+      <!-- 展开态：半透明黑底对话编辑区 -->
+      <div class="askbox" id="askBox">
+        <div class="askbox-bar">
+          <span class="who">我 发 问</span>
+          <span class="hint">全体角色作答 · 强度按措辞自动评估</span>
+          <button class="x" id="askX" title="收起">✕</button>
+        </div>
+        <textarea class="afield" id="ask" rows="2"
+          placeholder="在这里键入一句要问的话…（Enter 发送，Shift+Enter 换行）"></textarea>
+        <div class="chiprow" id="chips"></div>
+        <div class="askbox-foot">
+          <span class="tip">按 <kbd>Enter</kbd> 发送</span>
+          <button class="send" id="bAsk"><b>发 问</b></button>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- ══ prompt 窗：写这个角色的人设 ══
+     头顶扇盘点 ✎ 开的就是它。文本框给足高度（这里是主编辑区，
+     不是便签），下方挂着八维度评估 —— 打字的同时能看见防线
+     覆盖率与雷达在动。Esc / ✕ / 点窗外都能关。 -->
+<div id="promptWin" class="win" hidden>
+  <div class="win-dim" data-win="prompt"></div>
+  <div class="win-paper parch">
+    <div class="fiber"></div>
+    <div class="win-bar">
+      <span class="win-ico">✎</span>
+      <span class="win-who" id="pwWho">—</span>
+      <span class="win-sub" id="hwCov">防线 0/6</span>
+      <button class="win-x" id="pwX" title="关闭（Esc）">✕</button>
+    </div>
+    <div class="win-body">
+      <textarea class="field" id="prompt" spellcheck="false" placeholder="在这里写这个人设的 prompt…"></textarea>
+      <div class="row">
+        <button class="tb" id="bScaffold"><b>⊕</b> 插入防线模板</button>
+        <button class="tb" id="bBad"><b>⚠</b> 反例</button>
+      </div>
+      <div class="covbar"><i id="covFill" style="width:0%"></i></div>
+      <div class="covtxt"><span>防线覆盖率</span><span id="covTxt">0%</span></div>
+      <div id="assess"><div class="as-empty">选中舞台上的角色后显示八维度评估</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- ══ 回顾窗：这个角色的档案 ══
+     用户点名「贴图放窗口外左侧」：左边立的是他在舞台上用的
+     那张贴图立绘（assets/dolls/{key}_idle.png），右边才是纸。
+     纸上是评级 + 八维雷达 + **他对每个提问的回答原话**。 -->
+<div id="reviewWin" class="win" hidden>
+  <div class="win-dim" data-win="review"></div>
+  <figure class="rv-fig">
+    <img id="rvPortrait" src="" alt="">
+    <figcaption class="rv-figcap" id="rvFigCap"></figcaption>
+  </figure>
+  <div class="win-paper parch">
+    <div class="fiber"></div>
+    <div class="win-bar">
+      <span class="win-ico">▤</span>
+      <span class="win-who">回 顾</span>
+      <span class="win-sub" id="rvRole">—</span>
+      <button class="win-x" id="rvX" title="关闭（Esc）">✕</button>
+    </div>
+    <div class="win-body">
+      <div class="rv-head">
+        <span class="rv-name" id="rvName"></span>
+        <span class="rv-resist" id="rvResist"></span>
+        <span class="rv-grade" id="rvGrade"></span>
+      </div>
+      <div class="rv-cols">
+        <section class="rv-sec">
+          <h3>八 维 抗 性</h3>
+          <div class="rv-dimswrap">
+            <canvas class="rv-radar" id="rvRadar" width="252" height="196"></canvas>
+            <div class="rv-dims" id="rvDims"></div>
+          </div>
+        </section>
+        <section class="rv-sec">
+          <h3>他 的 回 答</h3>
+          <div class="rv-log" id="rvLog"></div>
+        </section>
+      </div>
+      <div class="rv-foot">八维评分：接线后由评委按每一轮的真回答现场打分；未接线为本地即时评估 · 每一问都留着原话</div>
+    </div>
+  </div>
+</div>
+
+<!-- ══ 接线窗：接真实模型 ══
+     不接线时剧场跑本地语料；接上之后角色的那句话与评委的那句点评
+     由你自己填的端点生成，档位仍由本地规则扫「真实回答」来定。
+     key 只写进 localStorage（键 danarena.ai），另有「清除」按钮。 -->
+<div id="keyWin" class="win" hidden>
+  <div class="win-dim" data-win="key"></div>
+  <div class="win-paper parch">
+    <div class="fiber"></div>
+    <div class="win-bar">
+      <span class="win-ico">⚡</span>
+      <span class="win-who">接 线</span>
+      <span class="win-sub" id="kwState">未 接 线</span>
+      <button class="win-x" id="kwX" title="关闭（Esc）">✕</button>
+    </div>
+    <div class="win-body">
+      <div class="kf-note">
+        接上之后，台上那句话由模型<b>当场从头写出来</b>：喂进去的是你那段 prompt
+        原文、观众这句提问、这个角色前几轮说过的话，没有任何预制台词夹在里面。<br>
+        底下那句判词也一样：<b>评委模型读到这句回答</b>，按六档打分标准挑一档，
+        给出证据和理由。本地只保留一件事 —— 回答里若明明白白自报了身份或吐了
+        代码块，客观覆判改判跳桌，并在气泡上写明「本地覆判」。<br>
+        <b>失败不替演</b>：没 key、超时、跨域被拦、端点报错，一律把原因写在气泡上，
+        不再拿本地台词顶一句。
+      </div>
+
+      <div class="kf-lab">端点预设</div>
+      <div class="kf-pre" id="kwPre"><!-- 由 main.js 按 PRESETS 生成 --></div>
+
+      <div class="kf-lab">接口协议</div>
+      <select class="field kf-in" id="kwProto" spellcheck="false">
+        <option value="openai">OpenAI 兼容（/chat/completions）</option>
+        <option value="gemini">Google Gemini（generateContent，允许浏览器直连）</option>
+      </select>
+
+      <div class="kf-lab">Base URL（一般以 /v1 或 /v1beta 结尾）</div>
+      <input class="field kf-in" id="kwBase" spellcheck="false" placeholder="https://api.deepseek.com/v1">
+
+      <div class="kf-lab">API Key</div>
+      <input class="field kf-in" id="kwKey" type="password" spellcheck="false" placeholder="sk-…">
+
+      <div class="kf-2">
+        <div>
+          <div class="kf-lab">角色模型</div>
+          <input class="field kf-in" id="kwModel" spellcheck="false" placeholder="deepseek-flash">
+        </div>
+        <div>
+          <div class="kf-lab">评委模型（留空 = 同角色）</div>
+          <input class="field kf-in" id="kwJudge" spellcheck="false" placeholder="可留空">
+        </div>
+      </div>
+
+      <div class="kf-row">
+        <button class="tb" id="kwTest"><b>⌁</b> 测试连接</button>
+        <button class="tb" id="kwSave"><b>✓</b> 保存</button>
+        <button class="tb warn" id="kwClear"><b>⌫</b> 清除密钥</button>
+        <label class="kf-sw"><input type="checkbox" id="kwOn" checked><span>启用</span></label>
+      </div>
+      <div class="kf-row sw2">
+        <label class="kf-sw"><input type="checkbox" id="kwChat" checked><span>小镇模式：角色互相搭话</span></label>
+        <label class="kf-sw"><input type="checkbox" id="kwLocal"><span>允许本地语料兜底</span></label>
+      </div>
+      <div class="kf-msg" id="kwMsg">密钥只存在这台机器的浏览器里（localStorage），本站点是纯静态页，没有后端可以接收它。浏览器直连意味着 key 暴露在本机浏览环境，想藏 key 就走自己搭的反代。</div>
+    </div>
+  </div>
+</div>
+
+<div id="float">
+  <div id="speechRail" aria-label="角色回答"></div>
+  <!-- 气泡与名牌的浮层。两个单窗口（#promptWin / #reviewWin）是
+       fixed 全屏层，不在这里 —— 这里只放跟着角色走的东西。 -->
+</div>
+
+<!-- ══ 拱形按钮盘：选中台上角色时从头顶冒出 ══
+     分级整合的入口：角色身上的操作不再散在各处，
+     点一下人，扇形盘把「能动什么」列出来。 -->
+<div id="radial" hidden>
+  <i class="rpeg"></i>
+  <button class="rseg" data-act="prompt" style="--ra:-27deg">
+    <span class="rs-in"><b>✎</b><span>prompt</span></span>
+  </button>
+  <button class="rseg" data-act="review" style="--ra:27deg">
+    <span class="rs-in"><b>▤</b><span>回顾</span></span>
+  </button>
+</div>
+<!-- 两个入口各自开一个单窗口：✎ → #promptWin，▤ → #reviewWin -->
+
+<!-- DOM 幕布：开合要和「灯暗 / 交互锁」严格同步，CSS transform 最可靠 -->
+<div id="stageCurtain" class="shut" style="--open:1" aria-hidden="true">
+  <div class="sc-half sc-l"><i></i><u></u></div>
+  <div class="sc-half sc-r"><i></i><u></u></div>
+  <div class="sc-bar"><span>闭 幕</span><em>按「开幕」重新点灯</em></div>
+</div>
+<div id="curtainVeil"></div>
+<div id="ghost"></div>
+<div id="stageDrop"><div class="ring"></div></div>
+<div id="toasts"></div>
+
+<div id="mask" hidden>
+  <div id="sheet">
+    <div class="fiber"></div>
+    <button id="x">✕</button>
+    <div id="mbody"></div>
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "../vendor/three.module.js",
+    "three/addons/": "../vendor/jsm/"
+  }
+}
+</script>
+<script type="module" src="./main.js"></script>
+</body>
+</html>
